@@ -294,6 +294,8 @@ impl Workspace {
             self.window.set_header(SessionHeader {
                 key: item.key.clone().into(),
                 name: self.display_name(item),
+                claude_id: item.claude_id.clone().into(),
+                claude_id_short: short_id(&item.claude_id).into(),
                 status: state.code().into(),
                 exit_code: exit_code(state),
                 model: info.model.clone().into(),
@@ -397,6 +399,16 @@ impl Workspace {
             move |from, to| {
                 if let Some(ws) = weak.upgrade() {
                     ws.reorder(from as usize, to as usize);
+                }
+            }
+        });
+        window.on_copy_session_id({
+            let weak = weak.clone();
+            move |key| {
+                if let Some(ws) = weak.upgrade()
+                    && let Some(item) = ws.sessions.find(&key)
+                {
+                    ws.handle_request(Request::Copy(item.claude_id));
                 }
             }
         });

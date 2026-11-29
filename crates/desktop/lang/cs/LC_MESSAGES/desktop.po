@@ -397,6 +397,9 @@ msgstr "Posunout nahoru (Alt+↑)"
 msgid "Move down (Alt+↓)"
 msgstr "Posunout dolů (Alt+↓)"
 
+msgid "Copy session ID"
+msgstr "Kopírovat ID session"
+
 msgid "Remove (Del)"
 msgstr "Odebrat (Del)"
 
@@ -405,6 +408,12 @@ msgstr "Enter terminál · F2 přejmenovat · Del odebrat · Alt+↑↓ přesuno
 
 msgid "Workspaces"
 msgstr "Workspaces"
+
+msgid "Copy session ID {}"
+msgstr "Kopírovat ID session {}"
+
+msgid "ID copied"
+msgstr "ID zkopírováno"
 
 msgid "context {}%"
 msgstr "kontext {} %"

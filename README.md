@@ -20,7 +20,8 @@ repositories at once. It works just as well with a single repository or a folder
   of its own. Switching sessions never loses output.
 - **Session state** from Claude Code hooks: not started, ready, waiting for you, working,
   finished in background, ended. States differ by shape and text, not only by color. The
-  terminal header shows model, effort, context use (with a warning from 80 %) and cost.
+  terminal header shows the session ID (a click copies it), model, effort, context use (with a
+  warning from 80 %) and cost.
 - **Hidden sessions.** Conversations of the workspace that are not in the tree, including
   those started outside RepoHive, searchable by name and first message. Choosing one returns it
   to the tree and resumes it.
@@ -82,7 +83,7 @@ prompt, `edit <path>` to simulate an edit and `exit` to end it.
 | click | session tree | select a session (the tree keeps the keyboard) |
 | ↑ / ↓ | session tree | select a session |
 | Enter | session tree | go to its terminal |
-| right click | session tree | menu: open, rename, move, remove |
+| right click | session tree | menu: open, rename, move, copy session ID, remove |
 | F2 | session tree | rename |
 | Delete | session tree | remove (asks while it runs) |
 | Alt+↑ / Alt+↓ | session tree | move |

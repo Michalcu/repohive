@@ -21,6 +21,7 @@ component SessionTree inherits Rectangle {
     callback move(key: string, delta: int);
     callback reorder(from: int, to: int);
     callback create();
+    callback copy-id(key: string);
 
     property <length> row-height: Theme.base * 2.4;
     property <int> drag-from: -1;
@@ -212,6 +213,10 @@ component SessionTree inherits Rectangle {
                                 activated => { root.move(item.key, 1); }
                             }
                             MenuItem {
+                                title: @tr("Copy session ID");
+                                activated => { root.copy-id(item.key); }
+                            }
+                            MenuItem {
                                 title: @tr("Remove (Del)");
                                 activated => { root.remove(item.key); }
                             }
@@ -312,6 +317,7 @@ export component WorkspaceWindow inherits Window {
     callback move-session(key: string, delta: int);
     callback reorder-sessions(from: int, to: int);
     callback start-session();
+    callback copy-session-id(key: string);
     callback show-page(page: string);
 
     callback key(text: string, control: bool, alt: bool, shift: bool, meta: bool) -> bool;
@@ -450,6 +456,7 @@ export component WorkspaceWindow inherits Window {
                 move(key, delta) => { root.move-session(key, delta); }
                 reorder(from, to) => { root.reorder-sessions(from, to); }
                 create => { root.new-session(); }
+                copy-id(key) => { root.copy-session-id(key); }
             }
             Rectangle {
                 width: 1px;
@@ -474,6 +481,37 @@ export component WorkspaceWindow inherits Window {
                                 vertical-alignment: center;
                                 overflow: elide;
                                 horizontal-stretch: 1;
+                            }
+                            // The Claude Code session ID; a click copies it in full.
+                            id-chip := Rectangle {
+                                property <bool> copied;
+                                y: (parent.height - self.height) / 2;
+                                height: Theme.base * 1.6;
+                                width: id-text.preferred-width + Theme.base * 0.9;
+                                border-radius: Theme.radius;
+                                border-width: 1px;
+                                border-color: id-touch.has-hover ? Theme.accent : Theme.border;
+                                background: id-touch.has-hover ? Theme.surface-hover : transparent;
+                                accessible-role: button;
+                                accessible-label: @tr("Copy session ID {}", root.header.claude-id);
+                                id-text := Text {
+                                    text: id-chip.copied ? @tr("ID copied") : "ID " + root.header.claude-id-short;
+                                    color: id-chip.copied ? Theme.success : Theme.text-muted;
+                                    font-family: Theme.mono-font;
+                                    font-size: Theme.font-size-small;
+                                }
+                                id-touch := TouchArea {
+                                    mouse-cursor: MouseCursor.pointer;
+                                    clicked => {
+                                        root.copy-session-id(root.header.key);
+                                        id-chip.copied = true;
+                                    }
+                                }
+                                Timer {
+                                    interval: 1500ms;
+                                    running: id-chip.copied;
+                                    triggered => { id-chip.copied = false; }
+                                }
                             }
                             StatusPill {
                                 y: (parent.height - self.height) / 2;

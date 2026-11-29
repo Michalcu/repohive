@@ -11,6 +11,9 @@ export struct SessionItem {
 export struct SessionHeader {
     key: string,
     name: string,
+    // The Claude Code session ID, in full and shortened.
+    claude-id: string,
+    claude-id-short: string,
     status: string,
     exit-code: int,
     model: string,
