@@ -61,9 +61,11 @@ export component HomeWindow inherits Window {
             text: @tr("No workspace yet. Open the folder you run claude from, typically one that holds several repositories.");
         }
         ListView {
+            // The card takes the height of its content, so that it grows
+            // with the text size instead of overlapping the next one.
             for card in root.workspaces: Rectangle {
-                height: Theme.base * 4.6;
-                VerticalLayout {
+                height: card-layout.preferred-height;
+                card-layout := VerticalLayout {
                     padding-bottom: Theme.base * 0.5;
                     Rectangle {
                         background: touch.has-hover ? Theme.surface-hover : Theme.surface;
