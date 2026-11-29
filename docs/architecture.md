@@ -83,7 +83,8 @@ spaces), and sets `GIT_OPTIONAL_LOCKS=0`.
 A changed file belongs to the sessions whose transcripts record an edit of it; an untracked
 folder or a submodule belongs to sessions that edited something inside. Changes without a
 record are attributed to sessions that were working when the file was last modified
-(`domain::workspans`, kept in memory) and shown as "likely".
+(`domain::workspans`, kept in memory) and shown as "likely". A deleted file has no
+modification time; the time its folder changed stands in for it.
 
 ## Data
 

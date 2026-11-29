@@ -115,6 +115,9 @@ msgstr[2] "{n} změn"
 msgid "submodule"
 msgstr "submodul"
 
+msgid "likely"
+msgstr "nejspíš"
+
 msgid "likely {}"
 msgstr "nejspíš {}"
 
@@ -412,14 +415,8 @@ msgstr "Změny"
 msgid "Commits"
 msgstr "Commity"
 
-msgid "Only this session"
-msgstr "Jen tato session"
-
-msgid "No change is assigned to this session yet. Turn off \"Only this session\" to see every change in the workspace."
-msgstr "Této session zatím nepatří žádná změna. Vypněte „Jen tato session“ a uvidíte všechny změny ve workspace."
-
-msgid "No repository in the workspace has changes."
-msgstr "Žádný repozitář ve workspace nemá změny."
+msgid "This session has not changed any file yet."
+msgstr "Tato session zatím nezměnila žádný soubor."
 
 msgid "Remove session"
 msgstr "Odebrat session"

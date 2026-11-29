@@ -87,11 +87,10 @@ struct GitState {
     commit_repos: Vec<PathBuf>,
     /// The repository chosen in the commits tab, per session.
     commit_repo_by_session: HashMap<String, PathBuf>,
-    /// Repositories expanded on the git page and in the side panel.
+    /// Repositories expanded on the git page.
     expanded: HashSet<PathBuf>,
-    side_expanded: HashSet<PathBuf>,
-    /// The side panel lists only the active session's changes.
-    side_all: bool,
+    /// Repositories and folders collapsed in the session's change tree.
+    side_collapsed: HashSet<String>,
 }
 
 pub struct Workspace {
@@ -622,11 +621,16 @@ impl Workspace {
                 }
             }
         });
-        window.on_side_scope_changed({
+        window.on_side_folder_toggled({
             let weak = weak.clone();
-            move |only_session| {
+            move |key| {
                 if let Some(ws) = weak.upgrade() {
-                    ws.git.borrow_mut().side_all = !only_session;
+                    {
+                        let mut git = ws.git.borrow_mut();
+                        if !git.side_collapsed.remove(key.as_str()) {
+                            git.side_collapsed.insert(key.to_string());
+                        }
+                    }
                     ws.rebuild_rows();
                 }
             }
@@ -1234,13 +1238,13 @@ impl Workspace {
         let Some(path) = path else { return };
         {
             let mut git = self.git.borrow_mut();
-            let set = if side {
-                &mut git.side_expanded
-            } else {
-                &mut git.expanded
-            };
-            if !set.remove(&path) {
-                set.insert(path);
+            if side {
+                let key = git::slash_path(&path);
+                if !git.side_collapsed.remove(&key) {
+                    git.side_collapsed.insert(key);
+                }
+            } else if !git.expanded.remove(&path) {
+                git.expanded.insert(path);
             }
         }
         self.rebuild_rows();
@@ -1284,16 +1288,12 @@ impl Workspace {
 
         let active = self.active.borrow().clone();
         let side_rows = match active.as_deref() {
-            Some(key) => overview::rows(
+            Some(key) => overview::session_tree(
                 &overview,
-                &RowFilter {
-                    session: (!git.side_all).then_some(key),
-                    only_changed: true,
-                    selected: git.side_selected,
-                    names: &names,
-                    root_label,
-                    expanded: git.side_all.then_some(&git.side_expanded),
-                },
+                key,
+                git.side_selected,
+                &git.side_collapsed,
+                root_label,
             ),
             None => Vec::new(),
         };

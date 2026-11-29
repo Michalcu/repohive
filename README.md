@@ -30,8 +30,8 @@ repositories at once. It works just as well with a single repository or a folder
 - **Which session changed what.** Files edited by a session (its `Edit`, `Write`,
   `MultiEdit` and `NotebookEdit` tool calls, including subagents) are attributed to it.
   Changes without such a record (shell commands, generators) are attributed by time and marked
-  "likely". A side panel next to the terminal shows the changes of that session (or of the
-  whole workspace) and the recent commits of a repository with a branch graph.
+  "likely". A side panel next to the terminal shows the files that session changed, created or
+  deleted as a tree per repository, and the recent commits of a repository with a branch graph.
 - One window per workspace, colored so you can tell windows apart. English and Czech UI.
 
 ### Rules it keeps

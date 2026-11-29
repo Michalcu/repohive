@@ -101,9 +101,8 @@ pub fn compute(
             let mut guessed = false;
             if sessions.is_empty()
                 && !change.submodule
-                && let Ok(modified) =
-                    std::fs::metadata(state.repo.path.join(change.path.trim_end_matches('/')))
-                        .and_then(|metadata| metadata.modified())
+                && let Some(modified) =
+                    changed_at(&state.repo.path.join(change.path.trim_end_matches('/')))
             {
                 sessions = request.work_log.working_at(modified);
                 guessed = !sessions.is_empty();
@@ -158,6 +157,22 @@ pub fn compute(
         repos: views,
         duration: started.elapsed(),
     })
+}
+
+/// When a file changed; for a deleted file, when its folder last changed
+/// (deleting a file updates the folder).
+fn changed_at(path: &std::path::Path) -> Option<SystemTime> {
+    if let Ok(modified) = std::fs::symlink_metadata(path).and_then(|metadata| metadata.modified()) {
+        return Some(modified);
+    }
+    let mut parent = path.parent();
+    while let Some(dir) = parent {
+        if let Ok(modified) = std::fs::metadata(dir).and_then(|metadata| metadata.modified()) {
+            return Some(modified);
+        }
+        parent = dir.parent();
+    }
+    None
 }
 
 /// How rows are filtered.
@@ -265,4 +280,242 @@ pub fn rows(overview: &Overview, filter: &RowFilter) -> Vec<GitRow> {
         }
     }
     rows
+}
+
+#[derive(Default)]
+struct Folder<'a> {
+    folders: std::collections::BTreeMap<String, Folder<'a>>,
+    files: Vec<(String, usize, &'a ChangeView)>,
+}
+
+impl<'a> Folder<'a> {
+    fn insert(&mut self, parts: &[&str], file_index: usize, change: &'a ChangeView) {
+        match parts {
+            [] => {}
+            [name] => self.files.push((name.to_string(), file_index, change)),
+            [folder, rest @ ..] => self
+                .folders
+                .entry(folder.to_string())
+                .or_default()
+                .insert(rest, file_index, change),
+        }
+    }
+}
+
+/// The changes of one session as a tree: repositories, folders and files.
+/// Folders with a single subfolder and no files are joined into one row.
+/// `collapsed` holds keys of repositories (their path) and folders
+/// (`<repo path>/<folder>`) whose content is hidden.
+pub fn session_tree(
+    overview: &Overview,
+    session: &str,
+    selected: Option<(usize, usize)>,
+    collapsed: &HashSet<String>,
+    root_label: SharedString,
+) -> Vec<GitRow> {
+    let mut rows = Vec::new();
+    for (repo_index, repo) in overview.repos.iter().enumerate() {
+        let mut tree = Folder::default();
+        let mut count = 0;
+        for (file_index, change) in repo.changes.iter().enumerate() {
+            if change.sessions.iter().any(|owner| owner == session) {
+                let path = change.change.path.trim_end_matches('/');
+                let parts: Vec<&str> = path.split('/').collect();
+                tree.insert(&parts, file_index, change);
+                count += 1;
+            }
+        }
+        if count == 0 {
+            continue;
+        }
+        let repo_key = git::slash_path(&repo.repo.path);
+        let expanded = !collapsed.contains(&repo_key);
+        rows.push(GitRow {
+            row_kind: "repo".into(),
+            repo: repo_index as i32,
+            file: -1,
+            text: if repo.repo.rel.is_empty() {
+                root_label.clone()
+            } else {
+                repo.repo.rel.clone().into()
+            },
+            detail: repo_key.clone().into(),
+            repo_kind: repo.repo.kind.code().into(),
+            branch: repo
+                .branch
+                .clone()
+                .unwrap_or_else(|| repo.short_oid.clone())
+                .into(),
+            detached: repo.branch.is_none(),
+            ahead: repo.ahead as i32,
+            behind: repo.behind as i32,
+            has_upstream: repo.has_upstream,
+            change_count: count,
+            expanded,
+            ..Default::default()
+        });
+        if expanded {
+            emit_folder(
+                &tree, repo_index, &repo_key, "", 1, selected, collapsed, &mut rows,
+            );
+        }
+    }
+    rows
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_folder(
+    folder: &Folder,
+    repo_index: usize,
+    repo_key: &str,
+    prefix: &str,
+    depth: i32,
+    selected: Option<(usize, usize)>,
+    collapsed: &HashSet<String>,
+    rows: &mut Vec<GitRow>,
+) {
+    for (name, child) in &folder.folders {
+        let mut label = name.clone();
+        let mut node = child;
+        while node.files.is_empty() && node.folders.len() == 1 {
+            let (next_name, next) = node.folders.iter().next().expect("one folder");
+            label = format!("{label}/{next_name}");
+            node = next;
+        }
+        let path = if prefix.is_empty() {
+            label.clone()
+        } else {
+            format!("{prefix}/{label}")
+        };
+        let key = format!("{repo_key}/{path}");
+        let expanded = !collapsed.contains(&key);
+        rows.push(GitRow {
+            row_kind: "folder".into(),
+            repo: repo_index as i32,
+            file: -1,
+            text: label.into(),
+            detail: key.into(),
+            depth,
+            expanded,
+            ..Default::default()
+        });
+        if expanded {
+            emit_folder(
+                node,
+                repo_index,
+                repo_key,
+                &path,
+                depth + 1,
+                selected,
+                collapsed,
+                rows,
+            );
+        }
+    }
+    let mut files: Vec<&(String, usize, &ChangeView)> = folder.files.iter().collect();
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    for (name, file_index, change) in files {
+        let mut text = name.clone();
+        if change.change.path.ends_with('/') {
+            text.push('/');
+        }
+        if let Some(original) = &change.change.orig_path {
+            let original = original.rsplit('/').next().unwrap_or(original);
+            if original != name {
+                text = format!("{text} ← {original}");
+            }
+        }
+        rows.push(GitRow {
+            row_kind: "file".into(),
+            repo: repo_index as i32,
+            file: *file_index as i32,
+            text: text.into(),
+            detail: change.change.path.clone().into(),
+            status: change.change.status.code().into(),
+            letter: change.change.status.letter().into(),
+            submodule: change.change.submodule,
+            guessed: change.guessed,
+            selected: selected == Some((repo_index, *file_index)),
+            depth,
+            ..Default::default()
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use domain::git::{ChangeStatus, RepoKind};
+
+    fn change(path: &str, owner: &str) -> ChangeView {
+        ChangeView {
+            change: FileChange {
+                path: path.into(),
+                orig_path: None,
+                status: ChangeStatus::Modified,
+                submodule: false,
+            },
+            sessions: vec![owner.into()],
+            guessed: false,
+        }
+    }
+
+    fn overview() -> Overview {
+        Overview {
+            repos: vec![RepoView {
+                repo: Repo {
+                    path: "/ws/api".into(),
+                    rel: "api".into(),
+                    group: "api".into(),
+                    kind: RepoKind::Repo,
+                },
+                branch: Some("main".into()),
+                short_oid: String::new(),
+                has_head: true,
+                has_upstream: false,
+                ahead: 0,
+                behind: 0,
+                changes: vec![
+                    change("src/handlers/user/create.rs", "a"),
+                    change("src/handlers/user/delete.rs", "a"),
+                    change("src/lib.rs", "a"),
+                    change("README.md", "b"),
+                ],
+                error: None,
+            }],
+            duration: Duration::ZERO,
+        }
+    }
+
+    fn summary(rows: &[GitRow]) -> Vec<(String, i32, String)> {
+        rows.iter()
+            .map(|row| (row.row_kind.to_string(), row.depth, row.text.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn session_tree_joins_single_folders_and_skips_other_sessions() {
+        let rows = session_tree(&overview(), "a", None, &HashSet::new(), "root".into());
+        let expected = [
+            ("repo", 0, "api"),
+            ("folder", 1, "src"),
+            ("folder", 2, "handlers/user"),
+            ("file", 3, "create.rs"),
+            ("file", 3, "delete.rs"),
+            ("file", 2, "lib.rs"),
+        ];
+        let expected: Vec<(String, i32, String)> = expected
+            .iter()
+            .map(|(k, d, t)| (k.to_string(), *d, t.to_string()))
+            .collect();
+        assert_eq!(summary(&rows), expected);
+        assert_eq!(rows[0].change_count, 3);
+
+        let collapsed: HashSet<String> = ["/ws/api/src/handlers/user".to_owned()].into();
+        let rows = session_tree(&overview(), "a", None, &collapsed, "root".into());
+        assert_eq!(rows.len(), 4, "the collapsed folder hides its files");
+        assert!(
+            session_tree(&overview(), "nobody", None, &HashSet::new(), "root".into()).is_empty()
+        );
+    }
 }

@@ -43,6 +43,8 @@ export component ChangeList inherits Rectangle {
     in property <string> empty-text;
     callback file-selected(repo: int, file: int);
     callback repo-toggled(repo: int);
+    callback folder-toggled(key: string);
+    property <length> indent: Theme.base * 1.1;
 
     if root.rows.length == 0: Muted {
         x: Theme.base;
@@ -123,8 +125,27 @@ export component ChangeList inherits Rectangle {
                     }
                 }
             }
+            if row.row-kind == "folder": HorizontalLayout {
+                padding-left: Theme.base * 0.4 + row.depth * root.indent;
+                padding-right: Theme.base * 0.6;
+                spacing: Theme.base * 0.4;
+                Text {
+                    width: Theme.base;
+                    text: row.expanded ? "▾" : "▸";
+                    color: Theme.text-muted;
+                    vertical-alignment: center;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: row.text + "/";
+                    color: Theme.text-muted;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+            }
             if row.row-kind == "file": HorizontalLayout {
-                padding-left: Theme.base * 1.4;
+                padding-left: Theme.base * 1.4 + row.depth * root.indent;
                 padding-right: Theme.base * 0.6;
                 spacing: Theme.base * 0.5;
                 Text {
@@ -147,8 +168,8 @@ export component ChangeList inherits Rectangle {
                     y: (parent.height - self.height) / 2;
                     text: @tr("submodule");
                 }
-                if row.sessions != "": Text {
-                    text: row.guessed ? @tr("likely {}", row.sessions) : row.sessions;
+                if row.sessions != "" || row.guessed: Text {
+                    text: row.sessions == "" ? @tr("likely") : row.guessed ? @tr("likely {}", row.sessions) : row.sessions;
                     color: row.guessed ? Theme.text-muted : Theme.accent;
                     font-italic: row.guessed;
                     font-size: Theme.font-size-small;
@@ -158,10 +179,12 @@ export component ChangeList inherits Rectangle {
                 }
             }
             file-touch := TouchArea {
-                enabled: row.row-kind == "file" || (row.row-kind == "repo" && row.change-count > 0);
+                enabled: row.row-kind == "file" || row.row-kind == "folder" || (row.row-kind == "repo" && row.change-count > 0);
                 clicked => {
                     if row.row-kind == "file" {
                         root.file-selected(row.repo, row.file);
+                    } else if row.row-kind == "folder" {
+                        root.folder-toggled(row.detail);
                     } else {
                         root.repo-toggled(row.repo);
                     }

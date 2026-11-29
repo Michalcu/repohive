@@ -1,4 +1,4 @@
-import { Button, LineEdit, ComboBox, Switch } from "std-widgets.slint";
+import { Button, LineEdit, ComboBox } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Texts } from "texts.slint";
 import { SessionItem, SessionHeader, GitRow, DiffRow, CommitRow, HiddenItem, SettingsData } from "types.slint";
@@ -328,8 +328,7 @@ export component WorkspaceWindow inherits Window {
     callback git-repo-toggled(repo: int);
     callback git-expand-all(expand: bool);
     callback side-repo-toggled(repo: int);
-    callback side-scope-changed(only-session: bool);
-    in-out property <bool> side-only-session: true;
+    callback side-folder-toggled(key: string);
 
     callback open-hidden();
     callback hidden-search(text: string);
@@ -609,21 +608,13 @@ export component WorkspaceWindow inherits Window {
                                     Rectangle { }
                                 }
                                 if root.side-tab == 0: VerticalLayout {
-                                    HorizontalLayout {
-                                        padding-left: Theme.base * 0.6;
-                                        padding-bottom: Theme.base * 0.3;
-                                        Switch {
-                                            text: @tr("Only this session");
-                                            checked <=> root.side-only-session;
-                                            toggled => { root.side-scope-changed(self.checked); }
-                                        }
-                                    }
                                     ChangeList {
                                         vertical-stretch: 1;
                                         rows: root.side-rows;
-                                        empty-text: root.side-only-session ? @tr("No change is assigned to this session yet. Turn off \"Only this session\" to see every change in the workspace.") : @tr("No repository in the workspace has changes.");
+                                        empty-text: @tr("This session has not changed any file yet.");
                                         file-selected(repo, file) => { root.side-file-selected(repo, file); }
                                         repo-toggled(repo) => { root.side-repo-toggled(repo); }
+                                        folder-toggled(key) => { root.side-folder-toggled(key); }
                                     }
                                     if root.side-diff-title != "": DiffView {
                                         vertical-stretch: 1.3;

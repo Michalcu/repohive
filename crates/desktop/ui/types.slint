@@ -41,8 +41,10 @@ export struct GitRow {
     guessed: bool,
     error: string,
     selected: bool,
-    // Repository rows: whether their files are shown.
+    // Repository and folder rows: whether their content is shown.
     expanded: bool,
+    // Nesting level in the session's change tree.
+    depth: int,
 }
 
 export struct GraphSegment {
