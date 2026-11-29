@@ -22,17 +22,37 @@ slint::include_modules!();
 /// sessions it starts; that run only passes its input on.
 pub const STATUS_LINE_FLAG: &str = "--statusline";
 
+/// Sets the Wayland `app_id` and the X11 `WM_CLASS` to `repohive`, so that the
+/// desktop pairs windows with `repohive.desktop` (icon, grouping). Must run
+/// before the first window exists.
+fn select_backend() {
+    #[cfg(target_os = "linux")]
+    {
+        use slint::winit_030::winit::platform::wayland::WindowAttributesExtWayland;
+        // Wayland and X11 share this field in winit; one call covers both.
+        let selected = slint::BackendSelector::new()
+            .with_winit_window_attributes_hook(|attributes| {
+                attributes.with_name(infrastructure::paths::APP_ID, infrastructure::paths::APP_ID)
+            })
+            .select();
+        if let Err(error) = selected {
+            tracing::warn!(%error, "failed to configure the winit backend");
+        }
+    }
+}
+
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.first().map(String::as_str) == Some(infrastructure::updates::INSTALL_UPDATE_ARG) {
-        let package = args.get(1).context("missing update package path")?;
-        return updater::run(package.into());
-    }
     if args.first().map(String::as_str) == Some(STATUS_LINE_FLAG) {
         if let Some(url) = args.get(1) {
             infrastructure::claude::forward_status_line(url, std::io::stdin().lock());
         }
         return Ok(());
+    }
+    select_backend();
+    if args.first().map(String::as_str) == Some(infrastructure::updates::INSTALL_UPDATE_ARG) {
+        let package = args.get(1).context("missing update package path")?;
+        return updater::run(package.into());
     }
 
     tracing_subscriber::fmt()

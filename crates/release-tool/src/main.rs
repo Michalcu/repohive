@@ -185,7 +185,8 @@ fn publish(options: &Options) -> anyhow::Result<()> {
     let deb = find(&options.dist, "_amd64.deb")?;
     let setup = find(&options.dist, "-setup.exe")?;
     let zip = find(&options.dist, "-windows-x86_64.zip")?;
-    if deb.is_none() && setup.is_none() {
+    let pacman = find(&options.dist, "-x86_64.pkg.tar.zst")?;
+    if deb.is_none() && setup.is_none() && pacman.is_none() {
         bail!(
             "{} holds neither a .deb nor a Windows installer.",
             options.dist.display()
@@ -202,16 +203,24 @@ fn publish(options: &Options) -> anyhow::Result<()> {
         windows: setup
             .map(|p| copy_asset(&p, &options.www, &options.version))
             .transpose()?,
+        arch: pacman
+            .map(|p| copy_asset(&p, &options.www, &options.version))
+            .transpose()?,
     };
     // The portable build is for downloading only, not for automatic installation.
     let portable = zip
         .map(|p| copy_asset(&p, &options.www, &options.version))
         .transpose()?;
 
-    let assets: Vec<&Asset> = [&manifest.linux, &manifest.windows, &portable]
-        .into_iter()
-        .flatten()
-        .collect();
+    let assets: Vec<&Asset> = [
+        &manifest.linux,
+        &manifest.arch,
+        &manifest.windows,
+        &portable,
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
     let sums: String = assets
         .iter()
         .map(|a| {
@@ -279,7 +288,10 @@ fn index_html(www: &Path, latest: &Manifest, portable: Option<&Asset>) -> anyhow
         rows += &row("Windows portable (zip)", a);
     }
     if let Some(a) = &latest.linux {
-        rows += &row("Linux .deb package", a);
+        rows += &row("Linux .deb package (Debian, Ubuntu, Mint)", a);
+    }
+    if let Some(a) = &latest.arch {
+        rows += &row("Linux pacman package (Arch, CachyOS, Manjaro)", a);
     }
 
     let mut versions: Vec<String> = std::fs::read_dir(www)?

@@ -32,8 +32,29 @@ pub struct Manifest {
     /// Release date (RFC 3339).
     pub published: String,
     pub notes: String,
+    /// Debian, Ubuntu, Mint (`.deb`, apt).
     pub linux: Option<Asset>,
     pub windows: Option<Asset>,
+    /// Arch, CachyOS, Manjaro (`.pkg.tar.zst`, pacman).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arch: Option<Asset>,
+}
+
+/// Which package manager installs the app on Linux.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinuxFlavor {
+    Debian,
+    Arch,
+}
+
+/// An Arch-based system has pacman and no apt.
+pub fn linux_flavor() -> LinuxFlavor {
+    let has = |path: &str| Path::new(path).exists();
+    if has("/usr/bin/pacman") && !has("/usr/bin/apt-get") {
+        LinuxFlavor::Arch
+    } else {
+        LinuxFlavor::Debian
+    }
 }
 
 /// An installable package; `file` is relative to the server root.
@@ -50,7 +71,10 @@ impl Manifest {
         if cfg!(windows) {
             self.windows.as_ref()
         } else {
-            self.linux.as_ref()
+            match linux_flavor() {
+                LinuxFlavor::Arch => self.arch.as_ref(),
+                LinuxFlavor::Debian => self.linux.as_ref(),
+            }
         }
     }
 }
@@ -134,7 +158,10 @@ pub fn verify_manifest(
             manifest.version
         )));
     }
-    for asset in [&manifest.linux, &manifest.windows].into_iter().flatten() {
+    for asset in [&manifest.linux, &manifest.windows, &manifest.arch]
+        .into_iter()
+        .flatten()
+    {
         // The file name becomes a path on disk: no ".." and no absolute paths.
         if asset
             .file
@@ -293,25 +320,54 @@ pub fn start_install(package: &Path) -> Result<(), UpdateError> {
         .map_err(|e| UpdateError::Install(format!("the installer could not start: {e}")))
 }
 
-/// Linux: `pkexec apt-get install` (the system password dialog); waits for the end.
+/// The tool that installs a package, by its file name.
+fn install_command(package: &Path) -> (&'static str, Vec<&'static str>) {
+    let name = package
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if name.contains(".pkg.tar") {
+        ("/usr/bin/pacman", vec!["-U", "--noconfirm"])
+    } else {
+        ("/usr/bin/apt-get", vec!["install", "-y", "--reinstall"])
+    }
+}
+
+/// Linux: `pkexec pacman -U` or `pkexec apt-get install` (the system password
+/// dialog); waits for the end.
 pub fn install_package(package: &Path) -> Result<(), UpdateError> {
+    let (tool, args) = install_command(package);
+    if !Path::new(tool).exists() {
+        return Err(UpdateError::Install(format!(
+            "{tool} is not on this system; the package is for another distribution"
+        )));
+    }
+    if !Path::new("/usr/bin/pkexec").exists() {
+        return Err(UpdateError::Install(
+            "pkexec is missing (package polkit); install the package by hand".into(),
+        ));
+    }
     let output = std::process::Command::new("pkexec")
-        .args(["apt-get", "install", "-y", "--reinstall"])
+        .arg(tool)
+        .args(args)
         .arg(package)
         .output()
         .map_err(|e| UpdateError::Install(format!("pkexec could not start: {e}")))?;
     match output.status.code() {
         Some(0) => Ok(()),
-        // pkexec: 126 = authentication dismissed, 127 = not authorized.
-        Some(126 | 127) => Err(UpdateError::Install(
-            "administrator authentication was cancelled or failed".into(),
+        // pkexec: 126 = dialog dismissed, 127 = not authorized or no polkit agent.
+        Some(126) => Err(UpdateError::Install(
+            "administrator authentication was cancelled".into(),
+        )),
+        Some(127) => Err(UpdateError::Install(
+            "administrator authentication failed (is a polkit agent running?)".into(),
         )),
         _ => Err(UpdateError::Install(
             String::from_utf8_lossy(&output.stderr)
                 .lines()
                 .rev()
                 .find(|l| !l.trim().is_empty())
-                .unwrap_or("apt-get failed")
+                .unwrap_or("the package manager failed")
                 .to_owned(),
         )),
     }
@@ -420,6 +476,7 @@ mod tests {
                 size: 10,
             }),
             windows: None,
+            arch: None,
         })
         .unwrap()
     }
@@ -476,6 +533,25 @@ mod tests {
                 "{file}"
             );
         }
+    }
+
+    #[test]
+    fn install_command_follows_the_package_type() {
+        assert_eq!(
+            install_command(Path::new("/tmp/repohive-0.2.0-1-x86_64.pkg.tar.zst")).0,
+            "/usr/bin/pacman"
+        );
+        assert_eq!(
+            install_command(Path::new("/tmp/repohive_0.2.0-1_amd64.deb")).0,
+            "/usr/bin/apt-get"
+        );
+    }
+
+    #[test]
+    fn manifest_without_arch_still_parses_and_omits_it() {
+        let manifest: Manifest = serde_json::from_slice(&manifest_json("0.2.0/a.deb")).unwrap();
+        assert!(manifest.arch.is_none());
+        assert!(!serde_json::to_string(&manifest).unwrap().contains("arch"));
     }
 
     #[test]

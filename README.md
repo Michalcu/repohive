@@ -45,7 +45,7 @@ repositories at once. It works just as well with a single repository or a folder
 
 ## Requirements
 
-- Linux or Windows (macOS should work but is untested).
+- Linux (X11 or Wayland) or Windows (macOS should work but is untested).
 - `git` and Claude Code (`claude`) on the PATH of your login shell. The session command can be
   changed in Settings, for example to a wrapper.
 - To build: Rust (edition 2024) and, on Linux, the usual Slint dependencies (fontconfig,
@@ -108,15 +108,22 @@ UI texts live in the `.slint` files inside `@tr(...)`. Translations are gettext 
 ## Packages and updates
 
 ```bash
-scripts/package.sh            # .deb + AppImage + Windows zip and installer into dist/<version>/
+scripts/package.sh            # .deb, pacman, AppImage, Windows zip and installer into dist/<version>/
 ```
 
-Needs `cargo-deb`, optionally `appimagetool`, and `mingw-w64` with `nsis` for Windows.
+Needs `cargo-deb`, `zstd` for the pacman package (built by `scripts/build_pacman.py`, no
+makepkg needed), optionally `appimagetool`, and `mingw-w64` with `nsis` for Windows.
+
+```bash
+sudo apt install ./repohive_<version>-1_amd64.deb          # Debian, Ubuntu, Mint
+sudo pacman -U repohive-<version>-1-x86_64.pkg.tar.zst     # Arch, CachyOS, Manjaro
+```
 
 RepoHive can update itself from your own update server: nginx in Docker
 (`packaging/update-server`, port 8099). The app downloads `latest.json`, checks its Ed25519
 signature against the key built into it, downloads the package, checks its SHA-256 and installs
-it (`pkexec apt-get install` on Debian/Ubuntu, the NSIS installer on Windows). The server
+it (`pkexec apt-get install` on Debian/Ubuntu, `pkexec pacman -U` on Arch, the NSIS
+installer on Windows). The server
 address is set in Settings; with no address the app never checks.
 
 One-time setup of the signing key (the private key stays in `~/.config/repohive-release/`,

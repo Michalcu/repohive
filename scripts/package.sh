@@ -2,10 +2,10 @@
 # Builds installable packages into dist/<version>/.
 #
 #   scripts/package.sh            Linux and Windows
-#   scripts/package.sh linux      .deb + AppImage
+#   scripts/package.sh linux      .deb + pacman (.pkg.tar.zst) + AppImage
 #   scripts/package.sh windows    .exe (zip) + installer (NSIS)
 #
-# Tools: cargo-deb, appimagetool (AppImage), mingw-w64 and nsis (Windows).
+# Tools: cargo-deb, zstd (pacman), appimagetool (AppImage), mingw-w64 and nsis (Windows).
 # A missing optional tool skips its package with a warning.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -35,6 +35,13 @@ package_linux() {
         cargo deb -p desktop --no-build --output "$dist/" | tail -1
     else
         warn "cargo-deb is missing (cargo install cargo-deb); .deb skipped"
+    fi
+
+    if have zstd; then
+        step "pacman package (Arch, CachyOS, Manjaro)"
+        python3 -I scripts/build_pacman.py "$version" target/release/repohive "$dist" >/dev/null
+    else
+        warn "zstd is missing (sudo apt install zstd); pacman package skipped"
     fi
 
     if have appimagetool; then
