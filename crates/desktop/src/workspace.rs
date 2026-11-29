@@ -94,6 +94,8 @@ struct GitState {
     commit_branches: Vec<Option<String>>,
     /// Search text of the repository picker.
     commit_search: String,
+    /// Search words of the git page, lower case.
+    git_search: Vec<String>,
     /// The repository chosen in the commits tab, per session.
     commit_repo_by_session: HashMap<String, PathBuf>,
     /// Repositories expanded on the git page.
@@ -593,6 +595,16 @@ impl Workspace {
             }
         });
 
+        window.on_git_search({
+            let weak = weak.clone();
+            move |text| {
+                if let Some(ws) = weak.upgrade() {
+                    ws.git.borrow_mut().git_search =
+                        text.split_whitespace().map(str::to_lowercase).collect();
+                    ws.rebuild_rows();
+                }
+            }
+        });
         window.on_commit_repo_search({
             let weak = weak.clone();
             move |text| {
@@ -1327,11 +1339,16 @@ impl Workspace {
                 } else {
                     Some(&git.expanded)
                 },
+                search: &git.git_search,
             },
         );
         let texts = self.window.global::<Texts>();
-        self.window
-            .set_git_empty(texts.invoke_overview_empty(git.only_changed, filter_key.is_some()));
+        let empty = if git.git_search.is_empty() {
+            texts.invoke_overview_empty(git.only_changed, filter_key.is_some())
+        } else {
+            texts.invoke_search_empty()
+        };
+        self.window.set_git_empty(empty);
         set_vec_model(self.window.get_git_rows(), rows, |model| {
             self.window.set_git_rows(model)
         });

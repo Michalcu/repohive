@@ -45,6 +45,8 @@ export struct GitRow {
     expanded: bool,
     // Nesting level in the session's change tree.
     depth: int,
+    // Repository rows: the folder the repository lies in, shown after its name.
+    folder: string,
 }
 
 export struct GraphSegment {

@@ -333,6 +333,7 @@ export component WorkspaceWindow inherits Window {
     callback git-file-selected(repo: int, file: int);
     callback git-repo-toggled(repo: int);
     callback git-expand-all(expand: bool);
+    callback git-search(text: string);
     callback side-repo-toggled(repo: int);
     callback side-folder-toggled(key: string);
 
@@ -689,6 +690,7 @@ export component WorkspaceWindow inherits Window {
         file-selected(repo, file) => { root.git-file-selected(repo, file); }
         repo-toggled(repo) => { root.git-repo-toggled(repo); }
         expand-all(expand) => { root.git-expand-all(expand); }
+        search(text) => { root.git-search(text); }
     }
 
     if root.message != "": Rectangle {

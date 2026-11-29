@@ -32,6 +32,10 @@ export global Texts {
         return @tr("{} repositories, {} with changes, read in {} ms", repos, changed, ms);
     }
 
+    public pure function search-empty() -> string {
+        return @tr("No repository or changed file matches the search.");
+    }
+
     public pure function overview-empty(only-changed: bool, filtered: bool) -> string {
         if filtered {
             return @tr("No change belongs to this session.");

@@ -26,7 +26,8 @@ repositories at once. It works just as well with a single repository or a folder
   to the tree and resumes it.
 - **Read-only git overview** of every repository in the workspace: branch or detached commit,
   ahead/behind and the number of changes, grouped by top-level folder; click a repository to
-  see its changed files and a file to see its diff against HEAD.
+  see its changed files and a file to see its diff against HEAD. A search field filters
+  repositories and changed files by path.
 - **Which session changed what.** Files edited by a session (its `Edit`, `Write`,
   `MultiEdit` and `NotebookEdit` tool calls, including subagents) are attributed to it.
   Changes without such a record (shell commands, generators) are attributed by time and marked

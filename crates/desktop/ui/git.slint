@@ -76,13 +76,23 @@ export component ChangeList inherits Rectangle {
                     vertical-alignment: center;
                     horizontal-alignment: center;
                 }
+                // The name never shrinks; the folder before it gives way.
                 Text {
                     text: row.text;
                     color: Theme.text;
                     font-weight: 600;
                     vertical-alignment: center;
-                    overflow: elide;
                     horizontal-stretch: 0;
+                    min-width: self.preferred-width;
+                }
+                if row.folder != "": Text {
+                    text: row.folder;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-size-small;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                    max-width: self.preferred-width;
                 }
                 if row.repo-kind != "repo": Tag {
                     y: (parent.height - self.height) / 2;
@@ -366,6 +376,7 @@ export component GitPage inherits Rectangle {
     callback file-selected(repo: int, file: int);
     callback repo-toggled(repo: int);
     callback expand-all(expand: bool);
+    callback search(text: string);
     property <bool> help;
 
     background: Theme.background;
@@ -382,11 +393,28 @@ export component GitPage inherits Rectangle {
                 font-weight: 600;
                 vertical-alignment: center;
             }
+            LineEdit {
+                horizontal-stretch: 1;
+                min-width: Theme.base * 14;
+                placeholder-text: @tr("Search repositories and files");
+                edited(text) => { root.search(text); }
+            }
             Button {
                 text: root.busy ? @tr("Refreshing…") : @tr("Refresh");
                 enabled: !root.busy;
                 clicked => { root.refresh(); }
             }
+            ToolButton {
+                y: (parent.height - self.height) / 2;
+                text: "?";
+                active: root.help;
+                accessible-label: @tr("How changes are assigned to sessions");
+                clicked => { root.help = !root.help; }
+            }
+        }
+        HorizontalLayout {
+            spacing: Theme.base * 0.8;
+            height: Theme.base * 2.4;
             Switch {
                 text: @tr("Only repositories with changes");
                 checked <=> root.only-changed;
@@ -415,13 +443,6 @@ export component GitPage inherits Rectangle {
                 horizontal-stretch: 1;
                 wrap: no-wrap;
                 overflow: elide;
-            }
-            ToolButton {
-                y: (parent.height - self.height) / 2;
-                text: "?";
-                active: root.help;
-                accessible-label: @tr("How changes are assigned to sessions");
-                clicked => { root.help = !root.help; }
             }
         }
         if root.help: Muted {

@@ -159,6 +159,14 @@ pub fn compute(
     })
 }
 
+/// The last folder of a relative path as the name, and the folders before it.
+fn split_name(rel: &str) -> (SharedString, String) {
+    match rel.rsplit_once('/') {
+        Some((folder, name)) => (name.into(), format!("{folder}/")),
+        None => (rel.into(), String::new()),
+    }
+}
+
 /// When a file changed; for a deleted file, when its folder last changed
 /// (deleting a file updates the folder).
 fn changed_at(path: &std::path::Path) -> Option<SystemTime> {
@@ -186,6 +194,9 @@ pub struct RowFilter<'a> {
     pub root_label: SharedString,
     /// Repositories whose files are shown; `None` shows all.
     pub expanded: Option<&'a HashSet<PathBuf>>,
+    /// Lower-case words that must all appear in the path of a repository or
+    /// of a changed file (relative to the workspace).
+    pub search: &'a [String],
 }
 
 pub fn rows(overview: &Overview, filter: &RowFilter) -> Vec<GitRow> {
@@ -208,6 +219,34 @@ pub fn rows(overview: &Overview, filter: &RowFilter) -> Vec<GitRow> {
         if filter.only_changed && repo.changes.is_empty() && repo.error.is_none() {
             continue;
         }
+        let matches = |text: &str| {
+            let text = text.to_lowercase();
+            filter
+                .search
+                .iter()
+                .all(|word| text.contains(word.as_str()))
+        };
+        let repo_text = if repo.repo.rel.is_empty() {
+            filter.root_label.to_string()
+        } else {
+            repo.repo.rel.clone()
+        };
+        // A matching repository keeps all its files; otherwise only files
+        // whose path matches are shown, and the repository opens for them.
+        let mut force_open = false;
+        let files = if filter.search.is_empty() || matches(&repo_text) {
+            files
+        } else {
+            let found: Vec<(usize, &ChangeView)> = files
+                .into_iter()
+                .filter(|(_, change)| matches(&format!("{repo_text}/{}", change.change.path)))
+                .collect();
+            if found.is_empty() {
+                continue;
+            }
+            force_open = true;
+            found
+        };
         let group = repo.repo.group.as_str();
         if !group.is_empty() && current_group != Some(group) {
             rows.push(GitRow {
@@ -219,22 +258,28 @@ pub fn rows(overview: &Overview, filter: &RowFilter) -> Vec<GitRow> {
             });
         }
         current_group = Some(group);
-        let name = if repo.repo.rel.is_empty() {
-            filter.root_label.clone()
-        } else if group.is_empty() || repo.repo.rel == group {
-            repo.repo.rel.clone().into()
+        let within_group = if repo.repo.rel.is_empty() || group.is_empty() || repo.repo.rel == group
+        {
+            repo.repo.rel.as_str()
         } else {
-            repo.repo.rel[group.len() + 1..].to_owned().into()
+            &repo.repo.rel[group.len() + 1..]
         };
-        let expanded = filter
-            .expanded
-            .is_none_or(|set| set.contains(&repo.repo.path));
+        let (name, folder) = if repo.repo.rel.is_empty() {
+            (filter.root_label.clone(), String::new())
+        } else {
+            split_name(within_group)
+        };
+        let expanded = force_open
+            || filter
+                .expanded
+                .is_none_or(|set| set.contains(&repo.repo.path));
         let change_count = files.len() as i32;
         rows.push(GitRow {
             row_kind: "repo".into(),
             repo: repo_index as i32,
             file: -1,
             text: name,
+            folder: folder.into(),
             detail: repo.repo.rel.clone().into(),
             repo_kind: repo.repo.kind.code().into(),
             branch: repo
@@ -337,8 +382,9 @@ pub fn session_tree(
             text: if repo.repo.rel.is_empty() {
                 root_label.clone()
             } else {
-                repo.repo.rel.clone().into()
+                split_name(&repo.repo.rel).0
             },
+            folder: split_name(&repo.repo.rel).1.into(),
             detail: repo_key.clone().into(),
             repo_kind: repo.repo.kind.code().into(),
             branch: repo
@@ -491,6 +537,35 @@ mod tests {
         rows.iter()
             .map(|row| (row.row_kind.to_string(), row.depth, row.text.to_string()))
             .collect()
+    }
+
+    #[test]
+    fn search_matches_repositories_or_files() {
+        let names = HashMap::new();
+        let collapsed = HashSet::new();
+        let rows_for = |search: &[&str]| {
+            let search: Vec<String> = search.iter().map(|word| word.to_string()).collect();
+            let filter = RowFilter {
+                session: None,
+                only_changed: true,
+                selected: None,
+                names: &names,
+                root_label: "root".into(),
+                expanded: Some(&collapsed),
+                search: &search,
+            };
+            summary(&rows(&overview(), &filter))
+                .into_iter()
+                .filter(|(kind, _, _)| kind != "group")
+                .collect::<Vec<_>>()
+        };
+        // The repository name matches: shown collapsed as usual.
+        assert_eq!(rows_for(&["api"]).len(), 1);
+        // A file path matches: the repository opens with that file only.
+        let found = rows_for(&["handlers", "delete"]);
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[1].2, "src/handlers/user/delete.rs");
+        assert!(rows_for(&["nothing"]).is_empty());
     }
 
     #[test]

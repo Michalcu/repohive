@@ -133,11 +133,17 @@ msgstr "jen na serveru"
 msgid "Git overview"
 msgstr "Git přehled"
 
+msgid "Search repositories and files"
+msgstr "Hledat repozitáře a soubory"
+
 msgid "Refreshing…"
 msgstr "Obnovuji…"
 
 msgid "Refresh"
 msgstr "Obnovit"
+
+msgid "How changes are assigned to sessions"
+msgstr "Jak se změny přiřazují sessions"
 
 msgid "Only repositories with changes"
 msgstr "Jen repozitáře se změnami"
@@ -147,9 +153,6 @@ msgstr "Rozbalit vše"
 
 msgid "Collapse all"
 msgstr "Sbalit vše"
-
-msgid "How changes are assigned to sessions"
-msgstr "Jak se změny přiřazují sessions"
 
 msgid "A file belongs to a session when the session edited it with its edit tools. Changes made through the shell are assigned by time and marked \"likely\". When two sessions edit the same file, the diff is shared."
 msgstr "Soubor patří session, pokud ho session upravila svými nástroji pro úpravy. Změny provedené přes shell se přiřazují podle času a jsou označené „nejspíš“. Když dvě sessions upraví stejný soubor, diff je společný."
@@ -222,6 +225,9 @@ msgstr "Jen session: {}"
 
 msgid "{} repositories, {} with changes, read in {} ms"
 msgstr "Repozitářů: {}, se změnami: {}, načteno za {} ms"
+
+msgid "No repository or changed file matches the search."
+msgstr "Hledání neodpovídá žádný repozitář ani změněný soubor."
 
 msgid "No change belongs to this session."
 msgstr "Této session nepatří žádná změna."
