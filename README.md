@@ -97,6 +97,8 @@ Ctrl+C always goes to the terminal.
 
 ## Development
 
+Contributions are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ```bash
 scripts/ci.sh             # formatting, clippy, tests, translation coverage
 scripts/ci.sh --windows   # also clippy for Windows (needs mingw-w64)

@@ -3,6 +3,7 @@ name = "desktop"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 description = "Desktop workbench for Claude Code sessions over multi-repo workspaces"
 
 [[bin]]
