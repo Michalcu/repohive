@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>RepoHive: third-party licenses</title>
+<style>
+  body { font: 14px/1.5 system-ui, sans-serif; max-width: 960px; margin: 2em auto; padding: 0 1em; }
+  h2 { margin-top: 2em; }
+  pre { white-space: pre-wrap; background: #f4f4f4; padding: 1em; font-size: 12px; }
+  li { margin: 0; }
+</style>
+</head>
+<body>
+<h1>Third-party licenses</h1>
+<p>RepoHive is licensed under the MIT license. It includes the following software.
+Slint is used under the Slint Royalty-free Desktop, Mobile, and Web Applications License.</p>
+<h2>Overview</h2>
+<ul>
+{{#each overview}}  <li><a href="#{{id}}">{{name}}</a> ({{count}})</li>
+{{/each}}</ul>
+{{#each licenses}}
+<h2 id="{{id}}">{{name}}</h2>
+<p>Used by:</p>
+<ul>
+{{#each used_by}}  <li><a href="{{#if crate.repository}}{{crate.repository}}{{else}}https://crates.io/crates/{{crate.name}}{{/if}}">{{crate.name}} {{crate.version}}</a></li>
+{{/each}}</ul>
+<pre>{{text}}</pre>
+{{/each}}
+</body>
+</html>

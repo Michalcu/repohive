@@ -97,6 +97,18 @@ msgstr "Zkontrolovat"
 msgid "Install update"
 msgstr "Nainstalovat aktualizaci"
 
+msgid "About"
+msgstr "O aplikaci"
+
+msgid "RepoHive {} · MIT license · not affiliated with Anthropic"
+msgstr "RepoHive {} · licence MIT · nesouvisí se společností Anthropic"
+
+msgid "Source code"
+msgstr "Zdrojový kód"
+
+msgid "Third-party licenses"
+msgstr "Licence použitých knihoven"
+
 msgid "Cancel"
 msgstr "Zrušit"
 

@@ -93,3 +93,26 @@ pub fn mono_font() -> &'static str {
         "DejaVu Sans Mono"
     }
 }
+
+pub const SOURCE_URL: &str = "https://github.com/Michalcu/repohive";
+
+/// The list of third-party licenses: next to the program (Windows, zip),
+/// in the package documentation (Linux), or else on the project page.
+pub fn third_party_licenses() -> String {
+    const NAME: &str = "THIRD-PARTY-LICENSES.html";
+    let mut candidates = Vec::new();
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.to_path_buf()))
+    {
+        candidates.push(dir.join(NAME));
+        candidates.push(dir.join("../share/doc/repohive").join(NAME));
+    }
+    candidates.push(std::path::PathBuf::from("/usr/share/doc/repohive").join(NAME));
+    candidates.push(std::path::PathBuf::from("/usr/share/licenses/repohive").join(NAME));
+    candidates
+        .into_iter()
+        .find(|path| path.is_file())
+        .map(|path| path.to_string_lossy().into_owned())
+        .unwrap_or_else(|| format!("{SOURCE_URL}/blob/main/docs/{NAME}"))
+}

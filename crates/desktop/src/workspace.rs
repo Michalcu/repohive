@@ -752,6 +752,12 @@ impl Workspace {
                 crate::updates_ui::install(&app);
             }
         }));
+        window.on_open_source(|| {
+            let _ = open::that_detached(util::SOURCE_URL);
+        });
+        window.on_open_licenses(|| {
+            let _ = open::that_detached(util::third_party_licenses());
+        });
         window.on_open_home(with!(weak, |ws| {
             if let Some(app) = ws.app() {
                 app.show_home();

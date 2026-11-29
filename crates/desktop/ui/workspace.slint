@@ -351,6 +351,8 @@ export component WorkspaceWindow inherits Window {
     callback check-updates();
     callback install-update();
     callback open-home();
+    callback open-source();
+    callback open-licenses();
 
     public function focus-terminal() {
         term.focus-terminal();
@@ -785,6 +787,8 @@ export component WorkspaceWindow inherits Window {
         save(data) => { root.save-settings(data); }
         check-updates => { root.check-updates(); }
         install-update => { root.install-update(); }
+        open-source => { root.open-source(); }
+        open-licenses => { root.open-licenses(); }
         dismissed => { root.settings-visible = false; }
     }
 }

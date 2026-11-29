@@ -360,6 +360,10 @@ fn index_html(www: &Path, latest: &Manifest, portable: Option<&Asset>) -> anyhow
 SHA-256 sums (Windows: <code>certutil -hashfile FILE SHA256</code>,
 Linux: <code>sha256sum FILE</code>).</p>
 {older_section}
+<p class="meta">RepoHive is MIT licensed; the packages list the licenses of the libraries
+built into it (THIRD-PARTY-LICENSES.html).</p>
+<p><a href="https://slint.dev"><img src="https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png"
+  alt="Made with Slint" height="64"></a></p>
 </main>
 </body>
 </html>

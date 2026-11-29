@@ -1,7 +1,7 @@
-import { Button, LineEdit, ListView, CheckBox, SpinBox, ComboBox, TextEdit, ScrollView } from "std-widgets.slint";
+import { Button, LineEdit, ListView, CheckBox, SpinBox, ComboBox, TextEdit, ScrollView, AboutSlint } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { HiddenItem, SettingsData } from "types.slint";
-import { Modal, Muted } from "widgets.slint";
+import { Modal, Muted, ToolButton } from "widgets.slint";
 
 export component HiddenDialog inherits Modal {
     in property <[HiddenItem]> items;
@@ -100,6 +100,8 @@ export component SettingsDialog inherits Modal {
     callback save(data: SettingsData);
     callback check-updates();
     callback install-update();
+    callback open-source();
+    callback open-licenses();
     title: @tr("Settings");
     panel-width: 680px;
 
@@ -221,6 +223,32 @@ export component SettingsDialog inherits Modal {
                     text: @tr("Install update");
                     primary: true;
                     clicked => { root.install-update(); }
+                }
+            }
+            Field {
+                label: @tr("About");
+                Text {
+                    text: @tr("RepoHive {} · MIT license · not affiliated with Anthropic", root.version);
+                    color: Theme.text;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: Theme.base * 0.4;
+                    ToolButton {
+                        text: @tr("Source code");
+                        clicked => { root.open-source(); }
+                    }
+                    ToolButton {
+                        text: @tr("Third-party licenses");
+                        clicked => { root.open-licenses(); }
+                    }
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    AboutSlint {
+                        max-width: Theme.base * 22;
+                    }
                 }
             }
         }

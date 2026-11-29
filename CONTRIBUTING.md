@@ -35,5 +35,8 @@ scripts/ci.sh --windows   # also clippy for Windows (needs mingw-w64)
   missing ones. Messages from Rust reach the UI as codes and become text in the `Texts`
   global.
 - Code, comments and commit messages are in English. Comments explain why, not what.
+- After adding or updating dependencies run `scripts/licenses.sh` and commit
+  `docs/THIRD-PARTY-LICENSES.html`. Dependencies must have a license listed in `about.toml`;
+  GPL is not accepted because Slint is used under its royalty-free license.
 
 See [docs/architecture.md](docs/architecture.md) for how the pieces fit together.

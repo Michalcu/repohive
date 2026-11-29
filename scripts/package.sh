@@ -51,6 +51,7 @@ package_linux() {
         install -Dm755 target/release/repohive "$appdir/usr/bin/repohive"
         install -Dm644 packaging/linux/repohive.desktop "$appdir/usr/share/applications/repohive.desktop"
         install -Dm644 packaging/icons/repohive.png "$appdir/usr/share/icons/hicolor/256x256/apps/repohive.png"
+        install -Dm644 docs/THIRD-PARTY-LICENSES.html "$appdir/usr/share/doc/repohive/THIRD-PARTY-LICENSES.html"
         cp packaging/linux/repohive.desktop packaging/icons/repohive.png "$appdir/"
         ln -s usr/bin/repohive "$appdir/AppRun"
         # Without FUSE (containers, CI) appimagetool runs extracted.
@@ -76,11 +77,13 @@ import sys, zipfile
 exe, out = sys.argv[1], sys.argv[2]
 with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
     z.write(exe, "RepoHive/repohive.exe")
+    z.write("LICENSE", "RepoHive/LICENSE.txt")
+    z.write("docs/THIRD-PARTY-LICENSES.html", "RepoHive/THIRD-PARTY-LICENSES.html")
 PY
 
     if have makensis; then
         step "Installer (NSIS)"
-        makensis -V2 -DVERSION="$version" -DEXE="$PWD/$exe" \
+        makensis -V2 -DVERSION="$version" -DEXE="$PWD/$exe" -DROOT="$PWD" \
             -DOUTFILE="$PWD/$dist/repohive-$version-setup.exe" packaging/windows/installer.nsi
     else
         warn "nsis is missing (sudo apt install nsis); installer skipped"

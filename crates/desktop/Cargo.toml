@@ -51,4 +51,5 @@ assets = [
     ["../../packaging/icons/repohive.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
     ["../../packaging/icons/repohive.png", "usr/share/icons/hicolor/256x256/apps/", "644"],
     ["../../packaging/icons/repohive-48.png", "usr/share/icons/hicolor/48x48/apps/repohive.png", "644"],
+    ["../../docs/THIRD-PARTY-LICENSES.html", "usr/share/doc/repohive/", "644"],
 ]

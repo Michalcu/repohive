@@ -45,6 +45,8 @@ def files(binary):
         ("usr/share/icons/hicolor/256x256/apps/repohive.png", os.path.join(pkg, "icons", "repohive.png"), 0o644),
         ("usr/share/icons/hicolor/48x48/apps/repohive.png", os.path.join(pkg, "icons", "repohive-48.png"), 0o644),
         ("usr/share/licenses/repohive/LICENSE", os.path.join(ROOT, "LICENSE"), 0o644),
+        ("usr/share/licenses/repohive/THIRD-PARTY-LICENSES.html",
+         os.path.join(ROOT, "docs", "THIRD-PARTY-LICENSES.html"), 0o644),
     ]
 
 

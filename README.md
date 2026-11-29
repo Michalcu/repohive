@@ -170,4 +170,12 @@ scripts/release.sh 0.2.0 "What is new"
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+RepoHive is licensed under MIT, see [LICENSE](LICENSE). The libraries built into it and their
+licenses are listed in [docs/THIRD-PARTY-LICENSES.html](docs/THIRD-PARTY-LICENSES.html)
+(regenerate it with `scripts/licenses.sh` after changing dependencies); the packages include it.
+
+The user interface is made with [Slint](https://slint.dev), used under the Slint Royalty-free
+Desktop, Mobile, and Web Applications License. The app shows the Slint attribution in
+Settings › About.
+
+[![Made with Slint](https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png)](https://slint.dev)

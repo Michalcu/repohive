@@ -1,5 +1,5 @@
 ; RepoHive installer for Windows (NSIS 3, built by scripts/package.sh).
-; Parameters: -DVERSION=... -DEXE=path\repohive.exe -DOUTFILE=...
+; Parameters: -DVERSION=... -DEXE=path\repohive.exe -DROOT=repository -DOUTFILE=...
 
 Unicode true
 !include "MUI2.nsh"
@@ -32,6 +32,8 @@ SetCompressor /SOLID lzma
 Section "RepoHive"
   SetOutPath "$INSTDIR"
   File "/oname=repohive.exe" "${EXE}"
+  File "/oname=LICENSE.txt" "${ROOT}\LICENSE"
+  File "/oname=THIRD-PARTY-LICENSES.html" "${ROOT}\docs\THIRD-PARTY-LICENSES.html"
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
   CreateShortCut "$SMPROGRAMS\RepoHive.lnk" "$INSTDIR\repohive.exe"
@@ -49,6 +51,8 @@ SectionEnd
 ; The user's data in %APPDATA%\repohive stays.
 Section "Uninstall"
   Delete "$INSTDIR\repohive.exe"
+  Delete "$INSTDIR\LICENSE.txt"
+  Delete "$INSTDIR\THIRD-PARTY-LICENSES.html"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\RepoHive.lnk"
