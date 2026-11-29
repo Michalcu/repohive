@@ -1,5 +1,6 @@
 //! Software rendering of the emulated screen into an RGBA frame.
 
+use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::{Column, Line, Point};
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::color::Colors;
@@ -22,6 +23,17 @@ const CURSOR: Rgb = Rgb {
     r: 0xd0,
     g: 0xd3,
     b: 0xda,
+};
+/// Underline of links, and of the link under the pointer.
+const LINK: Rgb = Rgb {
+    r: 0x4f,
+    g: 0x7c,
+    b: 0xc8,
+};
+const LINK_HOVER: Rgb = Rgb {
+    r: 0x79,
+    g: 0xab,
+    b: 0xff,
 };
 const SELECTION: Rgb = Rgb {
     r: 0x26,
@@ -189,6 +201,8 @@ pub struct Overlay {
     pub focused: bool,
     /// Left padding in physical pixels.
     pub padding: u32,
+    /// The grid cell under the pointer when it is over a link.
+    pub hover: Option<Point>,
 }
 
 /// Draws the visible part of the screen.
@@ -205,8 +219,20 @@ pub fn render(screen: &Screen, fonts: &mut FontSet, frame: &mut Frame, overlay: 
     let cell_x = |column: Column| overlay.padding as i32 + (column.0 as u32 * metrics.width) as i32;
     let cell_y = |line: Line| ((line.0 + display_offset) as u32 * metrics.height) as i32;
 
+    // OSC 8 hyperlinks: (point, cells, uri), underlined after the text.
+    let mut hyperlinks: Vec<(Point, u32, String)> = Vec::new();
     for indexed in content.display_iter {
         let cell = indexed.cell;
+        if let Some(link) = cell.hyperlink()
+            && !cell.flags.contains(Flags::WIDE_CHAR_SPACER)
+        {
+            let cells = if cell.flags.contains(Flags::WIDE_CHAR) {
+                2
+            } else {
+                1
+            };
+            hyperlinks.push((indexed.point, cells, link.uri().to_owned()));
+        }
         let point = indexed.point;
         if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
             continue;
@@ -276,6 +302,15 @@ pub fn render(screen: &Screen, fonts: &mut FontSet, frame: &mut Frame, overlay: 
         }
     }
 
+    draw_links(
+        screen,
+        frame,
+        overlay,
+        &metrics,
+        display_offset,
+        &hyperlinks,
+    );
+
     draw_cursor(
         frame,
         cursor.shape,
@@ -285,6 +320,85 @@ pub fn render(screen: &Screen, fonts: &mut FontSet, frame: &mut Frame, overlay: 
         colors,
         &metrics,
     );
+}
+
+/// Underlines links so that they look clickable: OSC 8 hyperlinks and
+/// http(s) addresses in the text, also when they wrap over lines.
+fn draw_links(
+    screen: &Screen,
+    frame: &mut Frame,
+    overlay: &Overlay,
+    metrics: &super::font::CellMetrics,
+    display_offset: i32,
+    hyperlinks: &[(Point, u32, String)],
+) {
+    let underline = |frame: &mut Frame, point: Point, cells: u32, hovered: bool| {
+        let row = point.line.0 + display_offset;
+        if row < 0 {
+            return;
+        }
+        let x = overlay.padding as i32 + (point.column.0 as u32 * metrics.width) as i32;
+        let y = (row as u32 * metrics.height) as i32 + metrics.baseline + metrics.underline_offset;
+        let (color, stroke) = if hovered {
+            (LINK_HOVER, metrics.stroke * 2)
+        } else {
+            (LINK, metrics.stroke)
+        };
+        frame.fill(x, y, metrics.width * cells, stroke, color);
+    };
+
+    let hovered_uri = overlay.hover.and_then(|hover| {
+        hyperlinks
+            .iter()
+            .find(|(point, _, _)| *point == hover)
+            .map(|(_, _, uri)| uri.as_str())
+    });
+    for (point, cells, uri) in hyperlinks {
+        underline(frame, *point, *cells, Some(uri.as_str()) == hovered_uri);
+    }
+
+    let grid = screen.grid();
+    let columns = grid.columns();
+    let screen_lines = grid.screen_lines() as i32;
+    let mut row = 0;
+    while row < screen_lines {
+        // One logical line: rows joined while the previous one wraps.
+        let first = Line(row - display_offset);
+        let mut last = first;
+        while last.0 + display_offset + 1 < screen_lines
+            && grid[last][Column(columns - 1)]
+                .flags
+                .contains(Flags::WRAPLINE)
+        {
+            last += 1;
+        }
+        let mut text = Vec::with_capacity(columns * ((last.0 - first.0) as usize + 1));
+        let mut line = first;
+        loop {
+            let cells = &grid[line];
+            text.extend((0..columns).map(|column| cells[Column(column)].c));
+            if line == last {
+                break;
+            }
+            line += 1;
+        }
+        for (start, end) in super::url_ranges(&text) {
+            let point_of = |index: usize| {
+                Point::new(first + (index / columns) as i32, Column(index % columns))
+            };
+            let hovered = overlay.hover.is_some_and(|hover| {
+                let index =
+                    (hover.line.0 - first.0) as i64 * columns as i64 + hover.column.0 as i64;
+                hover.line >= first
+                    && hover.line <= last
+                    && (start as i64..end as i64).contains(&index)
+            });
+            for index in start..end {
+                underline(frame, point_of(index), 1, hovered);
+            }
+        }
+        row = last.0 + display_offset + 1;
+    }
 }
 
 fn draw_cursor(

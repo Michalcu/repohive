@@ -436,22 +436,31 @@ impl App {
     }
 }
 
-/// Sets a model, keeping the same model object to avoid resetting scroll
-/// positions where the length did not change.
-pub fn set_vec_model<T: Clone + 'static>(
+/// Updates a model in place: unchanged rows are left alone and rows are
+/// added or removed at the end, so that a refresh neither resets scroll
+/// positions nor makes the list flicker.
+pub fn set_vec_model<T: Clone + PartialEq + 'static>(
     current: ModelRc<T>,
     rows: Vec<T>,
     set: impl FnOnce(ModelRc<T>),
 ) {
-    if let Some(model) = current.as_any().downcast_ref::<VecModel<T>>() {
-        if model.row_count() == rows.len() {
-            for (index, row) in rows.into_iter().enumerate() {
-                model.set_row_data(index, row);
-            }
-        } else {
-            model.set_vec(rows);
-        }
+    let Some(model) = current.as_any().downcast_ref::<VecModel<T>>() else {
+        set(ModelRc::new(VecModel::from(rows)));
         return;
+    };
+    let old = model.row_count();
+    for (index, row) in rows.iter().enumerate().take(old) {
+        if model.row_data(index).as_ref() != Some(row) {
+            model.set_row_data(index, row.clone());
+        }
     }
-    set(ModelRc::new(VecModel::from(rows)));
+    if rows.len() > old {
+        for row in rows.into_iter().skip(old) {
+            model.push(row);
+        }
+    } else {
+        for index in (rows.len()..old).rev() {
+            model.remove(index);
+        }
+    }
 }

@@ -85,6 +85,9 @@ struct GitState {
     side_selected: Option<(usize, usize)>,
     commit_repo: Option<PathBuf>,
     commit_repos: Vec<PathBuf>,
+    /// The repository whose commits are shown and a fingerprint of them, so
+    /// that a refresh that finds the same history changes nothing.
+    commits_shown: Option<(PathBuf, String)>,
     /// The repository chosen in the commits tab, per session.
     commit_repo_by_session: HashMap<String, PathBuf>,
     /// Repositories expanded on the git page.
@@ -1467,9 +1470,12 @@ impl Workspace {
         let index = selected
             .and_then(|path| paths.iter().position(|item| *item == path))
             .unwrap_or(0);
-        self.window
-            .set_commit_repos(ModelRc::new(VecModel::from(choices)));
-        self.window.set_commit_repo_index(index as i32);
+        set_vec_model(self.window.get_commit_repos(), choices, |model| {
+            self.window.set_commit_repos(model)
+        });
+        if self.window.get_commit_repo_index() != index as i32 {
+            self.window.set_commit_repo_index(index as i32);
+        }
         if self.window.get_side_tab() == 1 {
             self.load_commits();
         }
@@ -1489,30 +1495,61 @@ impl Workspace {
             return;
         };
         if !repo.has_head {
+            self.git.borrow_mut().commits_shown = None;
             self.window.set_commits(ModelRc::default());
             self.window
                 .set_commits_empty(texts.invoke_commits_empty("no-head".into(), "".into()));
             return;
         }
-        self.window.set_commits(ModelRc::default());
-        self.window
-            .set_commits_empty(texts.invoke_commits_empty("loading".into(), "".into()));
+        // Another repository: clear the list while it loads. The same one
+        // keeps its rows until the new history arrives.
+        let same = self
+            .git
+            .borrow()
+            .commits_shown
+            .as_ref()
+            .is_some_and(|(shown, _)| *shown == path);
+        if !same {
+            self.git.borrow_mut().commits_shown = None;
+            self.window.set_commits(ModelRc::default());
+            self.window
+                .set_commits_empty(texts.invoke_commits_empty("loading".into(), "".into()));
+        }
         let has_upstream = repo.has_upstream;
         let id = self.id.clone();
         std::thread::spawn(move || {
             let result = git::log(&path, true, has_upstream);
             post(move |app| {
                 if let Some(ws) = app.workspaces.borrow().get(&id).cloned() {
-                    ws.commits_ready(result);
+                    ws.commits_ready(path, result);
                 }
             });
         });
     }
 
-    fn commits_ready(&self, result: Result<CommitLog, git::GitError>) {
+    fn commits_ready(&self, path: PathBuf, result: Result<CommitLog, git::GitError>) {
+        if self.git.borrow().commit_repo.as_ref() != Some(&path) {
+            // The user chose another repository meanwhile.
+            return;
+        }
         let texts = self.window.global::<Texts>();
         match result {
             Ok(log) => {
+                let fingerprint: String = log
+                    .commits
+                    .iter()
+                    .map(|commit| format!("{}{:?}{}\n", commit.hash, commit.place, commit.refs))
+                    .collect();
+                let unchanged = self
+                    .git
+                    .borrow()
+                    .commits_shown
+                    .as_ref()
+                    .is_some_and(|(shown, old)| *shown == path && *old == fingerprint);
+                if unchanged {
+                    return;
+                }
+                self.git.borrow_mut().commits_shown = Some((path, fingerprint));
                 // One width for all rows keeps the subjects aligned.
                 let lanes = log.graph.iter().map(|row| row.width).max().unwrap_or(1) as i32;
                 let rows: Vec<CommitRow> = log
@@ -1536,11 +1573,14 @@ impl Workspace {
                         segments: ModelRc::new(VecModel::from(graph_segments(row))),
                     })
                     .collect();
-                self.window.set_commits(ModelRc::new(VecModel::from(rows)));
+                set_vec_model(self.window.get_commits(), rows, |model| {
+                    self.window.set_commits(model)
+                });
                 self.window
                     .set_commits_empty(texts.invoke_commits_empty("".into(), "".into()));
             }
             Err(error) => {
+                self.git.borrow_mut().commits_shown = None;
                 self.window.set_commits(ModelRc::default());
                 self.window.set_commits_empty(
                     texts.invoke_commits_empty("error".into(), error.to_string().into()),

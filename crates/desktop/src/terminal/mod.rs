@@ -53,6 +53,8 @@ pub struct TerminalView {
     link_press: Option<(Point, String)>,
     /// The pointer is over a link (shows the hand cursor).
     link_hover: bool,
+    /// The cell under the pointer, for highlighting the link there.
+    hover_point: Option<Point>,
     selecting: bool,
     last_click: Option<(Instant, Point)>,
     /// When the view size last changed while the terminal still has the old one.
@@ -76,6 +78,7 @@ impl TerminalView {
             pressed: None,
             link_press: None,
             link_hover: false,
+            hover_point: None,
             selecting: false,
             last_click: None,
             resize_pending: None,
@@ -193,6 +196,7 @@ impl TerminalView {
         let overlay = Overlay {
             focused: self.focused,
             padding: (PADDING * self.scale).round() as u32,
+            hover: self.hover_point,
         };
         match &self.terminal {
             Some(terminal) => {
@@ -430,9 +434,15 @@ impl TerminalView {
         };
         let (column, line, _) = self.cell_at(x, y);
         let point = self.grid_point(column, line);
-        self.link_hover =
+        let over_link =
             url_at(&terminal.screen().lock().expect("screen poisoned"), point).is_some();
-        self.link_hover
+        let hover_point = over_link.then_some(point);
+        if hover_point != self.hover_point {
+            self.hover_point = hover_point;
+            self.dirty = true;
+        }
+        self.link_hover = over_link;
+        over_link
     }
 
     /// Wheel scrolling; `delta_y` in logical pixels, positive up.
@@ -541,6 +551,14 @@ fn url_at<T: alacritty_terminal::event::EventListener>(
 }
 
 fn find_url(text: &[char], column: usize) -> Option<String> {
+    url_ranges(text)
+        .into_iter()
+        .find(|(start, end)| (*start..*end).contains(&column))
+        .map(|(start, end)| text[start..end].iter().collect())
+}
+
+/// The http(s) addresses in a line of text, as `start..end` character ranges.
+pub fn url_ranges(text: &[char]) -> Vec<(usize, usize)> {
     let stop = |ch: char| {
         ch.is_whitespace()
             || matches!(
@@ -548,22 +566,40 @@ fn find_url(text: &[char], column: usize) -> Option<String> {
                 '"' | '\'' | '<' | '>' | '`' | '(' | ')' | '[' | ']' | '{' | '}'
             )
     };
-    if column >= text.len() || stop(text[column]) {
-        return None;
+    let mut ranges = Vec::new();
+    let mut index = 0;
+    while index < text.len() {
+        if stop(text[index]) {
+            index += 1;
+            continue;
+        }
+        let start = index;
+        while index < text.len() && !stop(text[index]) {
+            index += 1;
+        }
+        let token = &text[start..index];
+        let Some(begin) = find_scheme(token) else {
+            continue;
+        };
+        let mut end = token.len();
+        while end > begin && matches!(token[end - 1], '.' | ',' | ';' | ':' | '!' | '?') {
+            end -= 1;
+        }
+        if end - begin > "https://".len() {
+            ranges.push((start + begin, start + end));
+        }
     }
-    let mut start = column;
-    while start > 0 && !stop(text[start - 1]) {
-        start -= 1;
-    }
-    let mut end = column;
-    while end + 1 < text.len() && !stop(text[end + 1]) {
-        end += 1;
-    }
-    let token: String = text[start..=end].iter().collect();
-    let token = token.trim_end_matches(['.', ',', ';', ':', '!', '?']);
-    let begin = token.find("https://").or_else(|| token.find("http://"))?;
-    let url = &token[begin..];
-    (url.len() > "https://".len()).then(|| url.to_owned())
+    ranges
+}
+
+fn find_scheme(token: &[char]) -> Option<usize> {
+    let matches_at = |at: usize, scheme: &str| {
+        scheme
+            .chars()
+            .enumerate()
+            .all(|(offset, ch)| token.get(at + offset) == Some(&ch))
+    };
+    (0..token.len()).find(|&at| matches_at(at, "https://") || matches_at(at, "http://"))
 }
 
 #[cfg(test)]
@@ -600,6 +636,18 @@ mod tests {
             Some("https://example.org/x")
         );
         assert_eq!(url_at(&term, Point::new(Line(0), Column(1))), None);
+    }
+
+    #[test]
+    fn finds_all_urls_in_a_line() {
+        let text: Vec<char> = "a http://x.org/1, b (https://y.org/2) https://"
+            .chars()
+            .collect();
+        let found: Vec<String> = super::url_ranges(&text)
+            .into_iter()
+            .map(|(start, end)| text[start..end].iter().collect())
+            .collect();
+        assert_eq!(found, ["http://x.org/1", "https://y.org/2"]);
     }
 
     #[test]
