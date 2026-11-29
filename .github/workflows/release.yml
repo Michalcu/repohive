@@ -1,5 +1,7 @@
 # Builds the packages for a version tag (v1.2.3) and attaches them to a
-# GitHub release. Signing latest.json for the in-app updater stays local
+# GitHub release. It runs on Ubuntu 22.04 so that the Linux packages need
+# glibc 2.35 only (Ubuntu 22.04, Debian 12 and newer). Started by hand, it
+# keeps the packages as a workflow artifact instead. Signing latest.json for the in-app updater stays local
 # (scripts/release.sh), because the signing key never leaves its computer.
 name: Release
 
@@ -13,7 +15,7 @@ permissions:
 
 jobs:
   packages:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
 
@@ -42,6 +44,14 @@ jobs:
 
       - name: Packages
         run: scripts/package.sh all
+
+      - name: Keep the packages (started by hand)
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: packages
+          path: dist/*/*
+          retention-days: 7
 
       - name: Release
         if: startsWith(github.ref, 'refs/tags/v')
