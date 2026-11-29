@@ -172,6 +172,21 @@ fn overview_matches_plain_git() {
         "the merge widens the graph"
     );
 
+    let branches = git::branches(&api.repo.path).unwrap();
+    assert!(
+        branches.local.contains(&"feature/login".to_owned()),
+        "{branches:?}"
+    );
+    assert!(branches.local.contains(&"main".to_owned()));
+    assert!(
+        branches.remote.contains(&"origin/feature/login".to_owned()),
+        "{branches:?}"
+    );
+    assert!(branches.remote.iter().all(|name| !name.ends_with("/HEAD")));
+    let main_log = git::log_of(&api.repo.path, Some("main"), false).unwrap();
+    assert_eq!(main_log.commits[0].subject, "Merge topic");
+    assert!(git::log_of(&api.repo.path, Some("--all"), false).is_err());
+
     let since = SystemTime::now() - Duration::from_secs(3600);
     let excludes = git::glob_set(
         &domain::git::DEFAULT_IGNORED_EXCLUDES

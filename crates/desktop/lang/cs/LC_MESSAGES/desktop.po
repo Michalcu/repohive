@@ -154,6 +154,12 @@ msgstr "Jak se změny přiřazují sessions"
 msgid "A file belongs to a session when the session edited it with its edit tools. Changes made through the shell are assigned by time and marked \"likely\". When two sessions edit the same file, the diff is shared."
 msgstr "Soubor patří session, pokud ho session upravila svými nástroji pro úpravy. Změny provedené přes shell se přiřazují podle času a jsou označené „nejspíš“. Když dvě sessions upraví stejný soubor, diff je společný."
 
+msgid "Search repositories"
+msgstr "Hledat repozitář"
+
+msgid "No repository matches."
+msgstr "Žádný repozitář neodpovídá."
+
 msgid "Claude Code sessions over workspaces with many repositories. Each workspace opens in its own window."
 msgstr "Sessions Claude Code nad workspace s mnoha repozitáři. Každý workspace se otevře ve vlastním okně."
 
@@ -198,6 +204,12 @@ msgstr "Nová session"
 
 msgid "Session \"{}\" is running. Removing it ends its terminal; the conversation stays on disk and can be returned from Hidden sessions."
 msgstr "Session „{}“ běží. Odebráním se ukončí její terminál; konverzace zůstane na disku a jde ji vrátit ze skrytých sessions."
+
+msgid "HEAD (detached)"
+msgstr "HEAD (odpojený)"
+
+msgid "HEAD ({})"
+msgstr "HEAD ({})"
 
 msgid "(workspace root)"
 msgstr "(kořen workspace)"

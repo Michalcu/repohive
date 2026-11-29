@@ -18,7 +18,7 @@ use infrastructure::paths::{AppPaths, write_atomic};
 use infrastructure::pty::StartSpec;
 use infrastructure::store::SessionStore;
 use infrastructure::terminal::{Terminal, TerminalListener};
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::app::{App, post, set_vec_model};
 use crate::overview::{self, Overview, OverviewRequest, RowFilter};
@@ -87,7 +87,13 @@ struct GitState {
     commit_repos: Vec<PathBuf>,
     /// The repository whose commits are shown and a fingerprint of them, so
     /// that a refresh that finds the same history changes nothing.
-    commits_shown: Option<(PathBuf, String)>,
+    commits_shown: Option<((PathBuf, Option<String>), String)>,
+    /// The branch viewed in the commits tab per repository; none is HEAD.
+    branch_by_repo: HashMap<PathBuf, String>,
+    /// Branch of each entry of the branch selector (`None` for HEAD).
+    commit_branches: Vec<Option<String>>,
+    /// Search text of the repository picker.
+    commit_search: String,
     /// The repository chosen in the commits tab, per session.
     commit_repo_by_session: HashMap<String, PathBuf>,
     /// Repositories expanded on the git page.
@@ -587,6 +593,47 @@ impl Workspace {
             }
         });
 
+        window.on_commit_repo_search({
+            let weak = weak.clone();
+            move |text| {
+                if let Some(ws) = weak.upgrade() {
+                    ws.git.borrow_mut().commit_search = text.to_string();
+                    let choices: Vec<RepoChoice> = ws.window.get_commit_repos().iter().collect();
+                    ws.show_repo_choices(choices, &text);
+                }
+            }
+        });
+        window.on_commit_branch_selected({
+            let weak = weak.clone();
+            move |index| {
+                if let Some(ws) = weak.upgrade() {
+                    let branch = ws
+                        .git
+                        .borrow()
+                        .commit_branches
+                        .get(index.max(0) as usize)
+                        .cloned()
+                        .flatten();
+                    let repo = ws.git.borrow().commit_repo.clone();
+                    if let Some(repo) = repo {
+                        let mut git = ws.git.borrow_mut();
+                        match branch {
+                            Some(branch) => git.branch_by_repo.insert(repo, branch),
+                            None => git.branch_by_repo.remove(&repo),
+                        };
+                    }
+                    ws.load_commits();
+                }
+            }
+        });
+        window.on_commits_refresh({
+            let weak = weak.clone();
+            move || {
+                if let Some(ws) = weak.upgrade() {
+                    ws.load_commits();
+                }
+            }
+        });
         window.on_git_repo_toggled({
             let weak = weak.clone();
             move |repo| {
@@ -1446,6 +1493,7 @@ impl Workspace {
                     folder: folder.into(),
                     changes: repo.changes.len() as i32,
                     touched: touched(repo),
+                    shown: true,
                 }
             })
             .collect();
@@ -1470,15 +1518,29 @@ impl Workspace {
         let index = selected
             .and_then(|path| paths.iter().position(|item| *item == path))
             .unwrap_or(0);
-        set_vec_model(self.window.get_commit_repos(), choices, |model| {
-            self.window.set_commit_repos(model)
-        });
+        let search = self.git.borrow().commit_search.clone();
+        self.show_repo_choices(choices, &search);
         if self.window.get_commit_repo_index() != index as i32 {
             self.window.set_commit_repo_index(index as i32);
         }
         if self.window.get_side_tab() == 1 {
             self.load_commits();
         }
+    }
+
+    /// Marks which repositories of the picker match the search text.
+    fn show_repo_choices(&self, mut choices: Vec<RepoChoice>, search: &str) {
+        let words: Vec<String> = search.split_whitespace().map(str::to_lowercase).collect();
+        for choice in &mut choices {
+            let text = format!("{} {}", choice.folder, choice.name).to_lowercase();
+            choice.shown = words.iter().all(|word| text.contains(word.as_str()));
+        }
+        let first = choices.iter().position(|choice| choice.shown);
+        self.window
+            .set_commit_first_shown(first.map(|index| index as i32).unwrap_or(-1));
+        set_vec_model(self.window.get_commit_repos(), choices, |model| {
+            self.window.set_commit_repos(model)
+        });
     }
 
     fn load_commits(&self) {
@@ -1501,14 +1563,16 @@ impl Workspace {
                 .set_commits_empty(texts.invoke_commits_empty("no-head".into(), "".into()));
             return;
         }
-        // Another repository: clear the list while it loads. The same one
-        // keeps its rows until the new history arrives.
+        let branch = self.git.borrow().branch_by_repo.get(&path).cloned();
+        let key = (path.clone(), branch.clone());
+        // Another repository or branch: clear the list while it loads. The
+        // same one keeps its rows until the new history arrives.
         let same = self
             .git
             .borrow()
             .commits_shown
             .as_ref()
-            .is_some_and(|(shown, _)| *shown == path);
+            .is_some_and(|(shown, _)| *shown == key);
         if !same {
             self.git.borrow_mut().commits_shown = None;
             self.window.set_commits(ModelRc::default());
@@ -1517,19 +1581,71 @@ impl Workspace {
         }
         let has_upstream = repo.has_upstream;
         let id = self.id.clone();
+        let head_branch = repo.branch.clone().unwrap_or_default();
         std::thread::spawn(move || {
-            let result = git::log(&path, true, has_upstream);
+            let branches = git::branches(&path).unwrap_or_default();
+            let result = git::log_of(&path, branch.as_deref(), has_upstream);
             post(move |app| {
                 if let Some(ws) = app.workspaces.borrow().get(&id).cloned() {
-                    ws.commits_ready(path, result);
+                    ws.branches_ready(&path, &head_branch, branches);
+                    ws.commits_ready(key, result);
                 }
             });
         });
     }
 
-    fn commits_ready(&self, path: PathBuf, result: Result<CommitLog, git::GitError>) {
-        if self.git.borrow().commit_repo.as_ref() != Some(&path) {
-            // The user chose another repository meanwhile.
+    /// Fills the branch selector: HEAD first, then local and remote branches.
+    fn branches_ready(&self, path: &PathBuf, head_branch: &str, branches: git::Branches) {
+        if self.git.borrow().commit_repo.as_ref() != Some(path) {
+            return;
+        }
+        let texts = self.window.global::<Texts>();
+        let mut refs: Vec<Option<String>> = vec![None];
+        refs.extend(branches.local.into_iter().map(Some));
+        refs.extend(branches.remote.into_iter().map(Some));
+        let labels: Vec<SharedString> = refs
+            .iter()
+            .map(|branch| match branch {
+                None => texts.invoke_head_branch(head_branch.into()),
+                Some(name) => name.clone().into(),
+            })
+            .collect();
+        let chosen = self.git.borrow().branch_by_repo.get(path).cloned();
+        let index = refs
+            .iter()
+            .position(|branch| *branch == chosen)
+            .unwrap_or(0);
+        if index == 0 && chosen.is_some() {
+            // The chosen branch is gone; back to HEAD.
+            self.git.borrow_mut().branch_by_repo.remove(path);
+        }
+        self.git.borrow_mut().commit_branches = refs;
+        // A new model, so that the closed selector shows the new label even
+        // when the selected index stays the same.
+        let unchanged = self
+            .window
+            .get_commit_branches()
+            .iter()
+            .eq(labels.iter().cloned())
+            && self.window.get_commit_branch_index() == index as i32;
+        if !unchanged {
+            self.window
+                .set_commit_branches(ModelRc::new(VecModel::from(labels)));
+            self.window.set_commit_branch_index(index as i32);
+        }
+    }
+
+    fn commits_ready(
+        &self,
+        key: (PathBuf, Option<String>),
+        result: Result<CommitLog, git::GitError>,
+    ) {
+        let current = (
+            self.git.borrow().commit_repo.clone(),
+            self.git.borrow().branch_by_repo.get(&key.0).cloned(),
+        );
+        if current.0.as_ref() != Some(&key.0) || current.1 != key.1 {
+            // The user chose another repository or branch meanwhile.
             return;
         }
         let texts = self.window.global::<Texts>();
@@ -1545,11 +1661,11 @@ impl Workspace {
                     .borrow()
                     .commits_shown
                     .as_ref()
-                    .is_some_and(|(shown, old)| *shown == path && *old == fingerprint);
+                    .is_some_and(|(shown, old)| *shown == key && *old == fingerprint);
                 if unchanged {
                     return;
                 }
-                self.git.borrow_mut().commits_shown = Some((path, fingerprint));
+                self.git.borrow_mut().commits_shown = Some((key, fingerprint));
                 // One width for all rows keeps the subjects aligned.
                 let lanes = log.graph.iter().map(|row| row.width).max().unwrap_or(1) as i32;
                 let rows: Vec<CommitRow> = log

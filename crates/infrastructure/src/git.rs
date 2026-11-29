@@ -449,11 +449,63 @@ pub struct CommitLog {
     pub has_upstream: bool,
 }
 
+/// Local and remote branches of a repository, sorted.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Branches {
+    pub local: Vec<String>,
+    pub remote: Vec<String>,
+}
+
+pub fn branches(repo: &Path) -> Result<Branches, GitError> {
+    let list = |kind: &str| -> Result<Vec<String>, GitError> {
+        let output = run(repo, &["rev-parse", "--symbolic", kind])?;
+        let mut names: Vec<String> = String::from_utf8_lossy(&output)
+            .lines()
+            .map(str::trim)
+            .filter(|name| !name.is_empty() && !name.ends_with("/HEAD"))
+            .map(str::to_owned)
+            .collect();
+        names.sort();
+        names.dedup();
+        Ok(names)
+    };
+    Ok(Branches {
+        local: list("--branches")?,
+        remote: list("--remotes")?,
+    })
+}
+
 /// The recent history of HEAD and its upstream, newest first.
 pub fn log(repo: &Path, has_head: bool, has_upstream: bool) -> Result<CommitLog, GitError> {
     if !has_head {
         return Ok(CommitLog::default());
     }
+    log_of(repo, None, has_upstream)
+}
+
+/// The recent history of a branch (`None` for HEAD) and of its upstream,
+/// with commits only on one of them marked.
+pub fn log_of(
+    repo: &Path,
+    branch: Option<&str>,
+    head_has_upstream: bool,
+) -> Result<CommitLog, GitError> {
+    // Branch names never start with "-"; refuse anything that git could
+    // read as an option.
+    if branch.is_some_and(|name| name.starts_with('-') || name.is_empty()) {
+        return Err(GitError::Failed("invalid branch name".into()));
+    }
+    let base = branch.unwrap_or("HEAD").to_owned();
+    let upstream = match branch {
+        None => head_has_upstream.then(|| "@{upstream}".to_owned()),
+        Some(name) => {
+            let candidate = format!("{name}@{{upstream}}");
+            run(repo, &["rev-parse", "--verify", "--quiet", &candidate])
+                .is_ok()
+                .then_some(candidate)
+        }
+    };
+    let has_upstream = upstream.is_some();
     let hashes = |range: &str| -> HashSet<String> {
         run(repo, &["log", "--format=%H", range])
             .map(|output| {
@@ -464,10 +516,12 @@ pub fn log(repo: &Path, has_head: bool, has_upstream: bool) -> Result<CommitLog,
             })
             .unwrap_or_default()
     };
-    let (local, remote) = if has_upstream {
-        (hashes("@{upstream}..HEAD"), hashes("HEAD..@{upstream}"))
-    } else {
-        (HashSet::new(), HashSet::new())
+    let (local, remote) = match &upstream {
+        Some(up) => (
+            hashes(&format!("{up}..{base}")),
+            hashes(&format!("{base}..{up}")),
+        ),
+        None => (HashSet::new(), HashSet::new()),
     };
     let limit = format!("-n{MAX_COMMITS}");
     let mut args = vec![
@@ -475,10 +529,10 @@ pub fn log(repo: &Path, has_head: bool, has_upstream: bool) -> Result<CommitLog,
         &limit,
         "--topo-order",
         "--format=%H%x00%P%x00%an%x00%at%x00%D%x00%s%x1e",
-        "HEAD",
+        &base,
     ];
-    if has_upstream {
-        args.push("@{upstream}");
+    if let Some(up) = &upstream {
+        args.push(up);
     }
     let output = run(repo, &args)?;
     let text = String::from_utf8_lossy(&output);

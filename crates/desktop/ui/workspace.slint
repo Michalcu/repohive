@@ -1,4 +1,4 @@
-import { Button, LineEdit } from "std-widgets.slint";
+import { Button, LineEdit, ComboBox } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Texts } from "texts.slint";
 import { SessionItem, SessionHeader, GitRow, DiffRow, CommitRow, HiddenItem, SettingsData, RepoChoice } from "types.slint";
@@ -265,6 +265,12 @@ export component WorkspaceWindow inherits Window {
     in property <[DiffRow]> side-diff-rows;
     in property <string> side-diff-note;
     in property <[RepoChoice]> commit-repos;
+    in property <int> commit-first-shown;
+    in property <[string]> commit-branches;
+    in-out property <int> commit-branch-index;
+    callback commit-repo-search(text: string);
+    callback commit-branch-selected(index: int);
+    callback commits-refresh();
     in-out property <int> commit-repo-index;
     in property <[CommitRow]> commits;
     in property <string> commits-empty;
@@ -630,7 +636,23 @@ export component WorkspaceWindow inherits Window {
                                     RepoPicker {
                                         repos: root.commit-repos;
                                         current <=> root.commit-repo-index;
+                                        first-shown: root.commit-first-shown;
                                         selected(index) => { root.commit-repo-selected(index); }
+                                        search(text) => { root.commit-repo-search(text); }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: Theme.base * 0.4;
+                                        ComboBox {
+                                            horizontal-stretch: 1;
+                                            model: root.commit-branches;
+                                            current-index <=> root.commit-branch-index;
+                                            selected => { root.commit-branch-selected(self.current-index); }
+                                        }
+                                        ToolButton {
+                                            y: (parent.height - self.height) / 2;
+                                            text: @tr("Refresh");
+                                            clicked => { root.commits-refresh(); }
+                                        }
                                     }
                                     CommitList {
                                         rows: root.commits;

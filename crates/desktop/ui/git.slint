@@ -1,4 +1,4 @@
-import { ListView, ComboBox, Switch, Button, ScrollView } from "std-widgets.slint";
+import { ListView, ComboBox, Switch, Button, ScrollView, LineEdit } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Texts } from "texts.slint";
 import { GitRow, DiffRow, CommitRow, RepoChoice } from "types.slint";
@@ -452,7 +452,16 @@ export component GitPage inherits Rectangle {
 export component RepoPicker inherits Rectangle {
     in property <[RepoChoice]> repos;
     in-out property <int> current;
+    // The first repository that matches the search; -1 for none.
+    in property <int> first-shown: 0;
     callback selected(index: int);
+    callback search(text: string);
+
+    function choose(index: int) {
+        root.current = index;
+        root.selected(index);
+        popup.close();
+    }
     property <length> row-height: Theme.base * 2.8;
 
     height: Theme.base * 2.4;
@@ -489,14 +498,19 @@ export component RepoPicker inherits Rectangle {
         }
     }
     touch := TouchArea {
-        clicked => { popup.show(); }
+        clicked => {
+            root.search("");
+            popup.show();
+        }
     }
     popup := PopupWindow {
         width: max(root.width, Theme.base * 36);
         // Grows to the left, over the terminal, where there is room.
         x: root.width - self.width;
         y: root.height + 2px;
-        height: min(root.repos.length * root.row-height + 2px, Theme.base * 32);
+        height: min(root.repos.length * root.row-height + Theme.base * 3.4, Theme.base * 34);
+        // Clicks into the search field must not close it.
+        close-policy: close-on-click-outside;
         Rectangle {
             background: Theme.surface;
             border-radius: Theme.radius;
@@ -504,9 +518,33 @@ export component RepoPicker inherits Rectangle {
             border-color: Theme.border;
             drop-shadow-blur: 12px;
             drop-shadow-color: #00000080;
+            VerticalLayout {
+            padding: Theme.base * 0.3;
+            spacing: Theme.base * 0.3;
+            search-field := LineEdit {
+                placeholder-text: @tr("Search repositories");
+                init => { self.focus(); }
+                edited(text) => { root.search(text); }
+                accepted => {
+                    if root.first-shown >= 0 {
+                        root.choose(root.first-shown);
+                    }
+                }
+                key-pressed(event) => {
+                    if event.text == Key.Escape {
+                        popup.close();
+                        return accept;
+                    }
+                    return reject;
+                }
+            }
+            if root.first-shown < 0: Muted {
+                text: @tr("No repository matches.");
+            }
             ListView {
                 for repo[index] in root.repos: Rectangle {
-                    height: root.row-height;
+                    height: repo.shown ? root.row-height : 0px;
+                    visible: repo.shown;
                     background: index == root.current ? Theme.selection : item-touch.has-hover ? Theme.surface-hover : transparent;
                     HorizontalLayout {
                         padding-left: Theme.base * 0.7;
@@ -536,12 +574,10 @@ export component RepoPicker inherits Rectangle {
                         }
                     }
                     item-touch := TouchArea {
-                        clicked => {
-                            root.current = index;
-                            root.selected(index);
-                        }
+                        clicked => { root.choose(index); }
                     }
                 }
+            }
             }
         }
     }

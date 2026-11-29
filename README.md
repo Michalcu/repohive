@@ -31,7 +31,9 @@ repositories at once. It works just as well with a single repository or a folder
   `MultiEdit` and `NotebookEdit` tool calls, including subagents) are attributed to it.
   Changes without such a record (shell commands, generators) are attributed by time and marked
   "likely". A side panel next to the terminal shows the files that session changed, created or
-  deleted as a tree per repository, and the recent commits of a repository with a branch graph.
+  deleted as a tree per repository, and the recent commits of a repository with a branch graph
+  (HEAD by default, any local or remote branch on request; repositories can be searched by
+  name or path).
 - One window per workspace, colored so you can tell windows apart. English and Czech UI.
 
 ### Rules it keeps

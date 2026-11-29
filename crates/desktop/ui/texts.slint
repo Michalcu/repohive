@@ -9,6 +9,13 @@ export global Texts {
         return @tr("Session \"{}\" is running. Removing it ends its terminal; the conversation stays on disk and can be returned from Hidden sessions.", name);
     }
 
+    public pure function head-branch(branch: string) -> string {
+        if branch == "" {
+            return @tr("HEAD (detached)");
+        }
+        return @tr("HEAD ({})", branch);
+    }
+
     public pure function root-repo() -> string {
         return @tr("(workspace root)");
     }
