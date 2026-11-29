@@ -10,6 +10,8 @@ repositories at once. It works just as well with a single repository or a folder
 > RepoHive is an independent project for use with Claude Code. It is not affiliated with or
 > endorsed by Anthropic.
 
+![Sessions with their states, a terminal and the files the session changed](docs/screenshots/sessions.png)
+
 ## What it does
 
 - **Your own session tree.** Keep the sessions you are working on as a plan: create, rename
@@ -37,6 +39,17 @@ repositories at once. It works just as well with a single repository or a folder
   (HEAD by default, any local or remote branch on request; repositories can be searched by
   name or path).
 - One window per workspace, colored so you can tell windows apart. English and Czech UI.
+
+### Screenshots
+
+| Git overview | Commits of a repository |
+|---|---|
+| ![Git overview with a diff](docs/screenshots/git-overview.png) | ![Commits with the branch graph](docs/screenshots/commits.png) |
+
+![List of workspaces](docs/screenshots/home.png)
+
+The screenshots use `scripts/fake-claude.sh` in place of Claude Code and a made-up workspace;
+`scripts/screenshots.sh` takes them again.
 
 ### Rules it keeps
 
