@@ -108,3 +108,12 @@ export struct WorkspaceCard {
     waiting: int,
     done: int,
 }
+
+// A repository offered in the commits tab.
+export struct RepoChoice {
+    name: string,
+    // Folder of the repository relative to the workspace; empty for the root.
+    folder: string,
+    changes: int,
+    touched: bool,
+}

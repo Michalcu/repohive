@@ -1,10 +1,10 @@
-import { Button, LineEdit, ComboBox } from "std-widgets.slint";
+import { Button, LineEdit } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Texts } from "texts.slint";
-import { SessionItem, SessionHeader, GitRow, DiffRow, CommitRow, HiddenItem, SettingsData } from "types.slint";
+import { SessionItem, SessionHeader, GitRow, DiffRow, CommitRow, HiddenItem, SettingsData, RepoChoice } from "types.slint";
 import { StatusMark, StatusPill, ToolButton, Muted, WorkspaceBadge } from "widgets.slint";
 import { TerminalArea } from "terminal.slint";
-import { GitPage, ChangeList, DiffView, CommitList } from "git.slint";
+import { GitPage, ChangeList, DiffView, CommitList, RepoPicker } from "git.slint";
 import { HiddenDialog, SettingsDialog, ConfirmDialog } from "dialogs.slint";
 
 // The session tree: selection with arrows, F2 renames, Delete removes,
@@ -264,7 +264,7 @@ export component WorkspaceWindow inherits Window {
     in property <string> side-diff-subtitle;
     in property <[DiffRow]> side-diff-rows;
     in property <string> side-diff-note;
-    in property <[string]> commit-repos;
+    in property <[RepoChoice]> commit-repos;
     in-out property <int> commit-repo-index;
     in property <[CommitRow]> commits;
     in property <string> commits-empty;
@@ -627,10 +627,10 @@ export component WorkspaceWindow inherits Window {
                                 if root.side-tab == 1: VerticalLayout {
                                     padding: Theme.base * 0.4;
                                     spacing: Theme.base * 0.4;
-                                    ComboBox {
-                                        model: root.commit-repos;
-                                        current-index <=> root.commit-repo-index;
-                                        selected => { root.commit-repo-selected(self.current-index); }
+                                    RepoPicker {
+                                        repos: root.commit-repos;
+                                        current <=> root.commit-repo-index;
+                                        selected(index) => { root.commit-repo-selected(index); }
                                     }
                                     CommitList {
                                         rows: root.commits;

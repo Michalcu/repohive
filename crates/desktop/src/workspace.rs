@@ -25,8 +25,8 @@ use crate::overview::{self, Overview, OverviewRequest, RowFilter};
 use crate::terminal::input::{Modifiers, MouseButton, MouseKind};
 use crate::terminal::{Request, TerminalView};
 use crate::{
-    CommitRow, DiffRow, GraphSegment, HiddenItem, SessionHeader, SessionItem, SettingsData, Texts,
-    WorkspaceWindow, util,
+    CommitRow, DiffRow, GraphSegment, HiddenItem, RepoChoice, SessionHeader, SessionItem,
+    SettingsData, Texts, WorkspaceWindow, util,
 };
 
 /// Claude Code may write the title shortly after it finishes a turn.
@@ -1430,13 +1430,19 @@ impl Workspace {
             )
         });
         let root_label = App::root_label(&self.window);
-        let labels: Vec<SharedString> = repos
+        let choices: Vec<RepoChoice> = repos
             .iter()
             .map(|repo| {
-                if repo.repo.rel.is_empty() {
-                    root_label.clone()
-                } else {
-                    repo.repo.rel.clone().into()
+                let (name, folder) = match repo.repo.rel.rsplit_once('/') {
+                    _ if repo.repo.rel.is_empty() => (root_label.to_string(), String::new()),
+                    Some((folder, name)) => (name.to_owned(), format!("{folder}/")),
+                    None => (repo.repo.rel.clone(), String::new()),
+                };
+                RepoChoice {
+                    name: name.into(),
+                    folder: folder.into(),
+                    changes: repo.changes.len() as i32,
+                    touched: touched(repo),
                 }
             })
             .collect();
@@ -1462,7 +1468,7 @@ impl Workspace {
             .and_then(|path| paths.iter().position(|item| *item == path))
             .unwrap_or(0);
         self.window
-            .set_commit_repos(ModelRc::new(VecModel::from(labels)));
+            .set_commit_repos(ModelRc::new(VecModel::from(choices)));
         self.window.set_commit_repo_index(index as i32);
         if self.window.get_side_tab() == 1 {
             self.load_commits();

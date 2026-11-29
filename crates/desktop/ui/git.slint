@@ -1,7 +1,7 @@
-import { ListView, ComboBox, Switch, Button } from "std-widgets.slint";
+import { ListView, ComboBox, Switch, Button, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Texts } from "texts.slint";
-import { GitRow, DiffRow, CommitRow } from "types.slint";
+import { GitRow, DiffRow, CommitRow, RepoChoice } from "types.slint";
 import { Muted, ToolButton } from "widgets.slint";
 
 component Tag inherits Rectangle {
@@ -441,6 +441,107 @@ export component GitPage inherits Rectangle {
                 subtitle: root.diff-subtitle;
                 rows: root.diff-rows;
                 note: root.diff-note;
+            }
+        }
+    }
+}
+
+// Chooses the repository of the commits tab. The button shows the
+// repository name first, so a long path never hides it; the list opens
+// wider than the panel (towards the terminal) and shows full paths.
+export component RepoPicker inherits Rectangle {
+    in property <[RepoChoice]> repos;
+    in-out property <int> current;
+    callback selected(index: int);
+    property <length> row-height: Theme.base * 2.8;
+
+    height: Theme.base * 2.4;
+    border-radius: Theme.radius;
+    background: touch.has-hover ? Theme.surface-hover : Theme.surface;
+    border-width: 1px;
+    border-color: Theme.border;
+    accessible-role: combobox;
+    accessible-label: root.current >= 0 && root.current < root.repos.length ? root.repos[root.current].name : "";
+
+    HorizontalLayout {
+        padding-left: Theme.base * 0.6;
+        padding-right: Theme.base * 0.5;
+        spacing: Theme.base * 0.5;
+        if root.current >= 0 && root.current < root.repos.length: Text {
+            text: root.repos[root.current].name;
+            color: Theme.text;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-stretch: 0;
+        }
+        if root.current >= 0 && root.current < root.repos.length: Text {
+            text: root.repos[root.current].folder;
+            color: Theme.text-muted;
+            font-size: Theme.font-size-small;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        Text {
+            text: "▾";
+            color: Theme.text-muted;
+            vertical-alignment: center;
+        }
+    }
+    touch := TouchArea {
+        clicked => { popup.show(); }
+    }
+    popup := PopupWindow {
+        width: max(root.width, Theme.base * 36);
+        // Grows to the left, over the terminal, where there is room.
+        x: root.width - self.width;
+        y: root.height + 2px;
+        height: min(root.repos.length * root.row-height + 2px, Theme.base * 32);
+        Rectangle {
+            background: Theme.surface;
+            border-radius: Theme.radius;
+            border-width: 1px;
+            border-color: Theme.border;
+            drop-shadow-blur: 12px;
+            drop-shadow-color: #00000080;
+            ListView {
+                for repo[index] in root.repos: Rectangle {
+                    height: root.row-height;
+                    background: index == root.current ? Theme.selection : item-touch.has-hover ? Theme.surface-hover : transparent;
+                    HorizontalLayout {
+                        padding-left: Theme.base * 0.7;
+                        padding-right: Theme.base * 0.7;
+                        spacing: Theme.base * 0.6;
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            Text {
+                                text: repo.name;
+                                color: Theme.text;
+                                font-weight: repo.touched ? 700 : 400;
+                                overflow: elide;
+                            }
+                            if repo.folder != "": Text {
+                                text: repo.folder;
+                                color: Theme.text-muted;
+                                font-size: Theme.font-size-small;
+                                overflow: elide;
+                            }
+                        }
+                        if repo.changes > 0: Text {
+                            text: repo.changes;
+                            color: Theme.warning;
+                            font-size: Theme.font-size-small;
+                            vertical-alignment: center;
+                        }
+                    }
+                    item-touch := TouchArea {
+                        clicked => {
+                            root.current = index;
+                            root.selected(index);
+                        }
+                    }
+                }
             }
         }
     }
