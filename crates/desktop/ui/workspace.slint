@@ -104,8 +104,6 @@ component SessionTree inherits Rectangle {
             }
         }
         Rectangle {
-            border-width: scope.has-focus ? 1px : 0px;
-            border-color: Theme.accent;
             if root.sessions.length == 0: Muted {
                 x: Theme.base * 0.8;
                 y: Theme.base * 0.6;
@@ -118,6 +116,13 @@ component SessionTree inherits Rectangle {
                     y: index * root.row-height;
                     height: root.row-height;
                     background: item.active ? Theme.selection : touch.has-hover ? Theme.surface-hover : transparent;
+                    // Keyboard focus: a bar at the selected session while the
+                    // tree takes the keys.
+                    if item.active && scope.has-focus: Rectangle {
+                        x: 0;
+                        width: 3px;
+                        background: Theme.accent;
+                    }
                     HorizontalLayout {
                         padding-left: Theme.base * 0.7;
                         padding-right: Theme.base * 0.5;
