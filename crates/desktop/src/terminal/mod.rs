@@ -11,6 +11,7 @@ use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Line, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::TermMode;
+use alacritty_terminal::term::cell::Flags;
 use infrastructure::terminal::{GridSize, Terminal};
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
@@ -21,6 +22,10 @@ use render::{Frame, Overlay};
 /// Space left of the first column, in logical pixels.
 const PADDING: f32 = 6.0;
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+/// The program in the terminal is resized only after the view kept its size
+/// this long; resizing on every step of a drag makes full-screen programs
+/// redraw constantly.
+const RESIZE_SETTLE: Duration = Duration::from_millis(150);
 
 /// Something the view asks the app to do.
 pub enum Request {
@@ -44,8 +49,14 @@ pub struct TerminalView {
     pub scroll_speed: f32,
     scroll_rest: f32,
     pressed: Option<MouseButton>,
+    /// The link under a left press; opened when the button is released on it.
+    link_press: Option<(Point, String)>,
+    /// The pointer is over a link (shows the hand cursor).
+    link_hover: bool,
     selecting: bool,
     last_click: Option<(Instant, Point)>,
+    /// When the view size last changed while the terminal still has the old one.
+    resize_pending: Option<Instant>,
 }
 
 impl TerminalView {
@@ -63,8 +74,11 @@ impl TerminalView {
             scroll_speed: 3.0,
             scroll_rest: 0.0,
             pressed: None,
+            link_press: None,
+            link_hover: false,
             selecting: false,
             last_click: None,
+            resize_pending: None,
         }
     }
 
@@ -106,13 +120,29 @@ impl TerminalView {
         let scale = if scale > 0.0 { scale } else { 1.0 };
         let scale_changed = (scale - self.scale).abs() > f32::EPSILON;
         self.scale = scale;
-        self.logical = (width.max(1.0), height.max(1.0));
+        let logical = (width.max(1.0), height.max(1.0));
+        if logical == self.logical && !scale_changed {
+            return;
+        }
+        self.logical = logical;
         if scale_changed {
             self.rebuild_fonts();
         } else {
-            self.resize_terminal();
+            self.resize_pending = Some(Instant::now());
         }
         self.dirty = true;
+    }
+
+    /// Resizes the terminal once the view stopped changing size.
+    pub fn settle_resize(&mut self) {
+        if self
+            .resize_pending
+            .is_some_and(|since| since.elapsed() >= RESIZE_SETTLE)
+        {
+            self.resize_pending = None;
+            self.resize_terminal();
+            self.dirty = true;
+        }
     }
 
     /// The grid size that fits the view.
@@ -295,11 +325,19 @@ impl TerminalView {
                     return Request::None;
                 };
                 self.pressed = Some(button);
-                if button == MouseButton::Left && modifiers.control {
+                self.link_press = None;
+                if button == MouseButton::Left {
                     let point = self.grid_point(column, line);
-                    let screen = terminal.screen().lock().expect("screen poisoned");
-                    if let Some(url) = url_at(&screen, point) {
-                        return Request::OpenUrl(url);
+                    let url = url_at(&terminal.screen().lock().expect("screen poisoned"), point);
+                    if let Some(url) = url {
+                        if modifiers.control {
+                            return Request::OpenUrl(url);
+                        }
+                        // Opened on release, unless the press turns into a drag.
+                        self.link_press = Some((point, url));
+                        if tracking {
+                            return Request::None;
+                        }
                     }
                 }
                 if tracking {
@@ -350,6 +388,18 @@ impl TerminalView {
             }
             MouseKind::Release => {
                 let button = self.pressed.take();
+                if let Some((pressed_at, url)) = self.link_press.take()
+                    && button == Some(MouseButton::Left)
+                    && self.grid_point(column, line) == pressed_at
+                {
+                    if self.selecting {
+                        self.selecting = false;
+                        let mut screen = terminal.screen().lock().expect("screen poisoned");
+                        screen.selection = None;
+                        self.dirty = true;
+                    }
+                    return Request::OpenUrl(url);
+                }
                 if self.selecting {
                     self.selecting = false;
                     let mut screen = terminal.screen().lock().expect("screen poisoned");
@@ -369,6 +419,20 @@ impl TerminalView {
                 Request::None
             }
         }
+    }
+
+    /// The pointer moved without a pressed button; returns whether it is over
+    /// a link.
+    pub fn hover(&mut self, x: f32, y: f32) -> bool {
+        let Some(terminal) = self.terminal.clone() else {
+            self.link_hover = false;
+            return false;
+        };
+        let (column, line, _) = self.cell_at(x, y);
+        let point = self.grid_point(column, line);
+        self.link_hover =
+            url_at(&terminal.screen().lock().expect("screen poisoned"), point).is_some();
+        self.link_hover
     }
 
     /// Wheel scrolling; `delta_y` in logical pixels, positive up.
@@ -432,12 +496,48 @@ impl TerminalView {
 }
 
 /// The http(s) link that covers a cell, if any.
-fn url_at(screen: &infrastructure::terminal::Screen, point: Point) -> Option<String> {
+/// The link that covers a cell: an OSC 8 hyperlink, or an http(s) address
+/// in the text, also when it wraps over several lines.
+fn url_at<T: alacritty_terminal::event::EventListener>(
+    screen: &alacritty_terminal::Term<T>,
+    point: Point,
+) -> Option<String> {
     let grid = screen.grid();
     let columns = grid.columns();
-    let row = &grid[point.line];
-    let text: Vec<char> = (0..columns).map(|column| row[Column(column)].c).collect();
-    find_url(&text, point.column.0)
+    if point.line < grid.topmost_line() || point.line > grid.bottommost_line() {
+        return None;
+    }
+    if let Some(link) = grid[point.line][point.column].hyperlink() {
+        return Some(link.uri().to_owned());
+    }
+    let wraps = |line: Line| {
+        grid[line][Column(columns - 1)]
+            .flags
+            .contains(Flags::WRAPLINE)
+    };
+    let mut first = point.line;
+    while first > grid.topmost_line() && wraps(first - 1) {
+        first -= 1;
+    }
+    let mut last = point.line;
+    while last < grid.bottommost_line() && wraps(last) {
+        last += 1;
+    }
+    let mut text = Vec::new();
+    let mut offset = 0;
+    let mut line = first;
+    loop {
+        if line == point.line {
+            offset = text.len() + point.column.0;
+        }
+        let row = &grid[line];
+        text.extend((0..columns).map(|column| row[Column(column)].c));
+        if line == last {
+            break;
+        }
+        line += 1;
+    }
+    find_url(&text, offset)
 }
 
 fn find_url(text: &[char], column: usize) -> Option<String> {
@@ -468,7 +568,39 @@ fn find_url(text: &[char], column: usize) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::find_url;
+    use super::{find_url, url_at};
+    use alacritty_terminal::event::VoidListener;
+    use alacritty_terminal::index::{Column, Line, Point};
+    use alacritty_terminal::term::test::TermSize;
+    use alacritty_terminal::term::{Config, Term};
+    use alacritty_terminal::vte::ansi::Processor;
+
+    fn screen(columns: usize, bytes: &[u8]) -> Term<VoidListener> {
+        let mut term = Term::new(Config::default(), &TermSize::new(columns, 5), VoidListener);
+        let mut parser: Processor = Processor::new();
+        parser.advance(&mut term, bytes);
+        term
+    }
+
+    #[test]
+    fn finds_wrapped_and_osc8_links() {
+        // 20 columns: the address wraps onto the second line.
+        let term = screen(20, b"go https://example.com/abc/def done");
+        let expected = Some("https://example.com/abc/def".to_owned());
+        assert_eq!(url_at(&term, Point::new(Line(0), Column(5))), expected);
+        assert_eq!(url_at(&term, Point::new(Line(1), Column(2))), expected);
+        assert_eq!(url_at(&term, Point::new(Line(0), Column(0))), None);
+
+        let term = screen(
+            40,
+            b"see \x1b]8;;https://example.org/x\x1b\\the docs\x1b]8;;\x1b\\ now",
+        );
+        assert_eq!(
+            url_at(&term, Point::new(Line(0), Column(6))).as_deref(),
+            Some("https://example.org/x")
+        );
+        assert_eq!(url_at(&term, Point::new(Line(0), Column(1))), None);
+    }
 
     #[test]
     fn finds_url_under_cursor() {

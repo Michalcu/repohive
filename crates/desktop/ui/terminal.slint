@@ -9,12 +9,15 @@ export component TerminalArea inherits Rectangle {
     in property <int> scroll-history;
     in property <int> scroll-screen;
     out property <bool> focused: scope.has-focus;
+    // The pointer is over a link (click opens it in the browser).
+    in property <bool> link-hover;
 
     callback key(text: string, control: bool, alt: bool, shift: bool, meta: bool) -> bool;
     callback pointer(kind: int, button: int, x: length, y: length, control: bool, alt: bool, shift: bool);
     callback scrolled(delta-y: length, x: length, y: length, control: bool, shift: bool);
     callback geometry(width: length, height: length);
     callback focus-changed(focused: bool);
+    callback hover(x: length, y: length);
 
     public function focus-terminal() {
         scope.focus();
@@ -56,8 +59,11 @@ export component TerminalArea inherits Rectangle {
         }
 
         touch := TouchArea {
-            mouse-cursor: text;
+            mouse-cursor: root.link-hover ? MouseCursor.pointer : MouseCursor.text;
             pointer-event(event) => {
+                if event.kind == PointerEventKind.move && !self.pressed {
+                    root.hover(self.mouse-x, self.mouse-y);
+                }
                 if event.kind == PointerEventKind.down {
                     scope.focus();
                 }

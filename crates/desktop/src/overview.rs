@@ -1,7 +1,7 @@
 //! The git overview of a workspace: computed on a worker thread, then turned
 //! into rows for the user interface.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -169,6 +169,8 @@ pub struct RowFilter<'a> {
     /// Session names by key.
     pub names: &'a HashMap<String, String>,
     pub root_label: SharedString,
+    /// Repositories whose files are shown; `None` shows all.
+    pub expanded: Option<&'a HashSet<PathBuf>>,
 }
 
 pub fn rows(overview: &Overview, filter: &RowFilter) -> Vec<GitRow> {
@@ -209,6 +211,10 @@ pub fn rows(overview: &Overview, filter: &RowFilter) -> Vec<GitRow> {
         } else {
             repo.repo.rel[group.len() + 1..].to_owned().into()
         };
+        let expanded = filter
+            .expanded
+            .is_none_or(|set| set.contains(&repo.repo.path));
+        let change_count = files.len() as i32;
         rows.push(GitRow {
             row_kind: "repo".into(),
             repo: repo_index as i32,
@@ -225,10 +231,14 @@ pub fn rows(overview: &Overview, filter: &RowFilter) -> Vec<GitRow> {
             ahead: repo.ahead as i32,
             behind: repo.behind as i32,
             has_upstream: repo.has_upstream,
-            change_count: files.len() as i32,
+            change_count,
             error: repo.error.clone().unwrap_or_default().into(),
+            expanded,
             ..Default::default()
         });
+        if !expanded {
+            continue;
+        }
         for (file_index, change) in files {
             let names: Vec<&str> = change
                 .sessions

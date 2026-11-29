@@ -85,6 +85,13 @@ struct GitState {
     side_selected: Option<(usize, usize)>,
     commit_repo: Option<PathBuf>,
     commit_repos: Vec<PathBuf>,
+    /// The repository chosen in the commits tab, per session.
+    commit_repo_by_session: HashMap<String, PathBuf>,
+    /// Repositories expanded on the git page and in the side panel.
+    expanded: HashSet<PathBuf>,
+    side_expanded: HashSet<PathBuf>,
+    /// The side panel lists only the active session's changes.
+    side_all: bool,
 }
 
 pub struct Workspace {
@@ -480,6 +487,17 @@ impl Workspace {
                 }
             }
         });
+        window.on_terminal_hover({
+            let weak = weak.clone();
+            move |x, y| {
+                if let Some(ws) = weak.upgrade() {
+                    let over_link = ws.view.borrow_mut().hover(x, y);
+                    if ws.window.get_terminal_link_hover() != over_link {
+                        ws.window.set_terminal_link_hover(over_link);
+                    }
+                }
+            }
+        });
         window.on_focus_changed({
             let weak = weak.clone();
             move |focused| {
@@ -514,7 +532,13 @@ impl Workspace {
             move |index| {
                 if let Some(ws) = weak.upgrade() {
                     let path = ws.git.borrow().commit_repos.get(index as usize).cloned();
-                    ws.git.borrow_mut().commit_repo = path;
+                    let key = ws.active.borrow().clone();
+                    let mut git = ws.git.borrow_mut();
+                    if let (Some(key), Some(path)) = (key, path.clone()) {
+                        git.commit_repo_by_session.insert(key, path);
+                    }
+                    git.commit_repo = path;
+                    drop(git);
                     ws.load_commits();
                 }
             }
@@ -561,6 +585,52 @@ impl Workspace {
             }
         });
 
+        window.on_git_repo_toggled({
+            let weak = weak.clone();
+            move |repo| {
+                if let Some(ws) = weak.upgrade() {
+                    ws.toggle_repo(repo, false);
+                }
+            }
+        });
+        window.on_side_repo_toggled({
+            let weak = weak.clone();
+            move |repo| {
+                if let Some(ws) = weak.upgrade() {
+                    ws.toggle_repo(repo, true);
+                }
+            }
+        });
+        window.on_git_expand_all({
+            let weak = weak.clone();
+            move |expand| {
+                if let Some(ws) = weak.upgrade() {
+                    let overview = ws.git.borrow().overview.clone();
+                    let mut git = ws.git.borrow_mut();
+                    git.expanded.clear();
+                    if expand && let Some(overview) = overview {
+                        git.expanded.extend(
+                            overview
+                                .repos
+                                .iter()
+                                .filter(|repo| !repo.changes.is_empty())
+                                .map(|repo| repo.repo.path.clone()),
+                        );
+                    }
+                    drop(git);
+                    ws.rebuild_rows();
+                }
+            }
+        });
+        window.on_side_scope_changed({
+            let weak = weak.clone();
+            move |only_session| {
+                if let Some(ws) = weak.upgrade() {
+                    ws.git.borrow_mut().side_all = !only_session;
+                    ws.rebuild_rows();
+                }
+            }
+        });
         window.on_open_hidden(with!(weak, |ws| ws.open_hidden()));
         window.on_hidden_search({
             let weak = weak.clone();
@@ -653,6 +723,7 @@ impl Workspace {
         let printed: HashSet<String> =
             std::mem::take(&mut *self.outputs.lock().expect("outputs poisoned"));
         let mut view = self.view.borrow_mut();
+        view.settle_resize();
         if let Some(active) = self.active.borrow().as_ref()
             && printed.contains(active)
         {
@@ -753,12 +824,10 @@ impl Workspace {
             git.side_selected = None;
             git.commit_repo = None;
         }
+        self.update_commit_repos();
         self.clear_side_diff();
         self.refresh_sessions();
         self.rebuild_rows();
-        if self.window.get_side_tab() == 1 {
-            self.load_commits();
-        }
         if focus_terminal {
             self.window.invoke_focus_terminal();
         }
@@ -1153,6 +1222,30 @@ impl Workspace {
         }
     }
 
+    /// Shows or hides the files of a repository.
+    fn toggle_repo(&self, repo_index: i32, side: bool) {
+        let path = self
+            .git
+            .borrow()
+            .overview
+            .as_ref()
+            .and_then(|overview| overview.repos.get(repo_index.max(0) as usize))
+            .map(|repo| repo.repo.path.clone());
+        let Some(path) = path else { return };
+        {
+            let mut git = self.git.borrow_mut();
+            let set = if side {
+                &mut git.side_expanded
+            } else {
+                &mut git.expanded
+            };
+            if !set.remove(&path) {
+                set.insert(path);
+            }
+        }
+        self.rebuild_rows();
+    }
+
     fn rebuild_rows(&self) {
         let git = self.git.borrow();
         let Some(overview) = git.overview.clone() else {
@@ -1174,6 +1267,12 @@ impl Workspace {
                 selected: git.selected,
                 names: &names,
                 root_label: root_label.clone(),
+                // A session filter shows few files; show them all.
+                expanded: if filter_key.is_some() {
+                    None
+                } else {
+                    Some(&git.expanded)
+                },
             },
         );
         let texts = self.window.global::<Texts>();
@@ -1188,11 +1287,12 @@ impl Workspace {
             Some(key) => overview::rows(
                 &overview,
                 &RowFilter {
-                    session: Some(key),
+                    session: (!git.side_all).then_some(key),
                     only_changed: true,
                     selected: git.side_selected,
                     names: &names,
                     root_label,
+                    expanded: git.side_all.then_some(&git.side_expanded),
                 },
             ),
             None => Vec::new(),
@@ -1319,10 +1419,13 @@ impl Workspace {
             })
         };
         let mut repos: Vec<&overview::RepoView> = overview.repos.iter().collect();
+        // The session's repositories first, then changed nested ones, the
+        // workspace root after them.
         repos.sort_by_key(|repo| {
             (
                 !touched(repo),
                 repo.changes.is_empty(),
+                repo.repo.rel.is_empty(),
                 repo.repo.rel.clone(),
             )
         });
@@ -1340,6 +1443,11 @@ impl Workspace {
         let paths: Vec<PathBuf> = repos.iter().map(|repo| repo.repo.path.clone()).collect();
         let selected = {
             let mut git = self.git.borrow_mut();
+            if git.commit_repo.is_none()
+                && let Some(key) = active.as_deref()
+            {
+                git.commit_repo = git.commit_repo_by_session.get(key).cloned();
+            }
             if git
                 .commit_repo
                 .as_ref()

@@ -139,6 +139,15 @@ msgstr "Obnovit"
 msgid "Only repositories with changes"
 msgstr "Jen repozitáře se změnami"
 
+msgid "Expand all"
+msgstr "Rozbalit vše"
+
+msgid "Collapse all"
+msgstr "Sbalit vše"
+
+msgid "How changes are assigned to sessions"
+msgstr "Jak se změny přiřazují sessions"
+
 msgid "A file belongs to a session when the session edited it with its edit tools. Changes made through the shell are assigned by time and marked \"likely\". When two sessions edit the same file, the diff is shared."
 msgstr "Soubor patří session, pokud ho session upravila svými nástroji pro úpravy. Změny provedené přes shell se přiřazují podle času a jsou označené „nejspíš“. Když dvě sessions upraví stejný soubor, diff je společný."
 
@@ -355,8 +364,23 @@ msgstr "+ Nová"
 msgid "No sessions yet. Create one with + New; it starts when you select it."
 msgstr "Zatím žádné sessions. Založte ji tlačítkem + Nová; spustí se, až ji vyberete."
 
-msgid "F2 rename · Del remove · Alt+↑↓ move · Ctrl+Shift+↑↓ switch from the terminal"
-msgstr "F2 přejmenovat · Del odebrat · Alt+↑↓ přesunout · Ctrl+Shift+↑↓ přepnout z terminálu"
+msgid "Open terminal"
+msgstr "Otevřít terminál"
+
+msgid "Rename (F2)"
+msgstr "Přejmenovat (F2)"
+
+msgid "Move up (Alt+↑)"
+msgstr "Posunout nahoru (Alt+↑)"
+
+msgid "Move down (Alt+↓)"
+msgstr "Posunout dolů (Alt+↓)"
+
+msgid "Remove (Del)"
+msgstr "Odebrat (Del)"
+
+msgid "Enter terminal · F2 rename · Del remove · Alt+↑↓ move · right click for more"
+msgstr "Enter terminál · F2 přejmenovat · Del odebrat · Alt+↑↓ přesunout · pravé tlačítko pro další"
 
 msgid "Workspaces"
 msgstr "Workspaces"
@@ -388,8 +412,14 @@ msgstr "Změny"
 msgid "Commits"
 msgstr "Commity"
 
-msgid "This session has not edited any file yet. Edits made through the shell appear in the Git overview."
-msgstr "Tato session zatím neupravila žádný soubor. Úpravy provedené přes shell najdete v Git přehledu."
+msgid "Only this session"
+msgstr "Jen tato session"
+
+msgid "No change is assigned to this session yet. Turn off \"Only this session\" to see every change in the workspace."
+msgstr "Této session zatím nepatří žádná změna. Vypněte „Jen tato session“ a uvidíte všechny změny ve workspace."
+
+msgid "No repository in the workspace has changes."
+msgstr "Žádný repozitář ve workspace nemá změny."
 
 msgid "Remove session"
 msgstr "Odebrat session"

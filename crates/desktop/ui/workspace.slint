@@ -1,4 +1,4 @@
-import { Button, LineEdit, ComboBox } from "std-widgets.slint";
+import { Button, LineEdit, ComboBox, Switch } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Texts } from "texts.slint";
 import { SessionItem, SessionHeader, GitRow, DiffRow, CommitRow, HiddenItem, SettingsData } from "types.slint";
@@ -169,7 +169,11 @@ component SessionTree inherits Rectangle {
                                 if root.drag-from >= 0 && root.drag-to != root.drag-from {
                                     root.reorder(root.drag-from, root.drag-to);
                                 } else {
-                                    root.select(item.key, true);
+                                    // The tree keeps the keyboard, so Delete, F2 and
+                                    // Alt+arrows act on the selected session; Enter
+                                    // or a click into the terminal moves there.
+                                    scope.focus();
+                                    root.select(item.key, false);
                                 }
                                 root.drag-from = -1;
                                 root.drag-to = -1;
@@ -181,6 +185,32 @@ component SessionTree inherits Rectangle {
                             }
                         }
                         double-clicked => { root.start-rename(index); }
+                    }
+                    ContextMenuArea {
+                        Menu {
+                            MenuItem {
+                                title: @tr("Open terminal");
+                                activated => { root.select(item.key, true); }
+                            }
+                            MenuItem {
+                                title: @tr("Rename (F2)");
+                                activated => { root.start-rename(index); }
+                            }
+                            MenuItem {
+                                title: @tr("Move up (Alt+↑)");
+                                enabled: index > 0;
+                                activated => { root.move(item.key, -1); }
+                            }
+                            MenuItem {
+                                title: @tr("Move down (Alt+↓)");
+                                enabled: index < root.sessions.length - 1;
+                                activated => { root.move(item.key, 1); }
+                            }
+                            MenuItem {
+                                title: @tr("Remove (Del)");
+                                activated => { root.remove(item.key); }
+                            }
+                        }
                     }
                 }
                 if root.drag-from >= 0 && root.drag-to != root.drag-from: Rectangle {
@@ -195,7 +225,7 @@ component SessionTree inherits Rectangle {
             vertical-alignment: center;
             x: Theme.base * 0.7;
             width: parent.width - Theme.base * 1.4;
-            text: @tr("F2 rename · Del remove · Alt+↑↓ move · Ctrl+Shift+↑↓ switch from the terminal");
+            text: @tr("Enter terminal · F2 rename · Del remove · Alt+↑↓ move · right click for more");
         }
     }
 }
@@ -278,6 +308,8 @@ export component WorkspaceWindow inherits Window {
     callback scrolled(delta-y: length, x: length, y: length, control: bool, shift: bool);
     callback geometry(width: length, height: length);
     callback focus-changed(focused: bool);
+    callback terminal-hover(x: length, y: length);
+    in property <bool> terminal-link-hover;
 
     callback side-tab-changed(tab: int);
     callback side-file-selected(repo: int, file: int);
@@ -288,6 +320,11 @@ export component WorkspaceWindow inherits Window {
     callback git-filter-changed(index: int);
     callback git-only-changed-toggled(value: bool);
     callback git-file-selected(repo: int, file: int);
+    callback git-repo-toggled(repo: int);
+    callback git-expand-all(expand: bool);
+    callback side-repo-toggled(repo: int);
+    callback side-scope-changed(only-session: bool);
+    in-out property <bool> side-only-session: true;
 
     callback open-hidden();
     callback hidden-search(text: string);
@@ -492,6 +529,8 @@ export component WorkspaceWindow inherits Window {
                                 }
                                 geometry(w, h) => { root.geometry(w, h); }
                                 focus-changed(focused) => { root.focus-changed(focused); }
+                                link-hover: root.terminal-link-hover;
+                                hover(x, y) => { root.terminal-hover(x, y); }
                             }
                             if !root.has-session: Rectangle {
                                 background: Theme.terminal-background;
@@ -565,11 +604,21 @@ export component WorkspaceWindow inherits Window {
                                     Rectangle { }
                                 }
                                 if root.side-tab == 0: VerticalLayout {
+                                    HorizontalLayout {
+                                        padding-left: Theme.base * 0.6;
+                                        padding-bottom: Theme.base * 0.3;
+                                        Switch {
+                                            text: @tr("Only this session");
+                                            checked <=> root.side-only-session;
+                                            toggled => { root.side-scope-changed(self.checked); }
+                                        }
+                                    }
                                     ChangeList {
                                         vertical-stretch: 1;
                                         rows: root.side-rows;
-                                        empty-text: @tr("This session has not edited any file yet. Edits made through the shell appear in the Git overview.");
+                                        empty-text: root.side-only-session ? @tr("No change is assigned to this session yet. Turn off \"Only this session\" to see every change in the workspace.") : @tr("No repository in the workspace has changes.");
                                         file-selected(repo, file) => { root.side-file-selected(repo, file); }
+                                        repo-toggled(repo) => { root.side-repo-toggled(repo); }
                                     }
                                     if root.side-diff-title != "": DiffView {
                                         vertical-stretch: 1.3;
@@ -620,6 +669,8 @@ export component WorkspaceWindow inherits Window {
         filter-changed(index) => { root.git-filter-changed(index); }
         only-changed-toggled(value) => { root.git-only-changed-toggled(value); }
         file-selected(repo, file) => { root.git-file-selected(repo, file); }
+        repo-toggled(repo) => { root.git-repo-toggled(repo); }
+        expand-all(expand) => { root.git-expand-all(expand); }
     }
 
     if root.message != "": Rectangle {

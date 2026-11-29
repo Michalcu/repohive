@@ -25,13 +25,13 @@ repositories at once. It works just as well with a single repository or a folder
   those started outside RepoHive, searchable by name and first message. Choosing one returns it
   to the tree and resumes it.
 - **Read-only git overview** of every repository in the workspace: branch or detached commit,
-  ahead/behind, changed files with their status, diffs against HEAD, submodules and worktrees,
-  grouped by top-level folder.
+  ahead/behind and the number of changes, grouped by top-level folder; click a repository to
+  see its changed files and a file to see its diff against HEAD.
 - **Which session changed what.** Files edited by a session (its `Edit`, `Write`,
   `MultiEdit` and `NotebookEdit` tool calls, including subagents) are attributed to it.
   Changes without such a record (shell commands, generators) are attributed by time and marked
-  "likely". A side panel next to the terminal shows the changes of that session and the recent
-  commits of a repository with a branch graph.
+  "likely". A side panel next to the terminal shows the changes of that session (or of the
+  whole workspace) and the recent commits of a repository with a branch graph.
 - One window per workspace, colored so you can tell windows apart. English and Czech UI.
 
 ### Rules it keeps
@@ -76,8 +76,10 @@ prompt, `edit <path>` to simulate an edit and `exit` to end it.
 
 | Keys | Where | Action |
 |---|---|---|
+| click | session tree | select a session (the tree keeps the keyboard) |
 | ↑ / ↓ | session tree | select a session |
 | Enter | session tree | go to its terminal |
+| right click | session tree | menu: open, rename, move, remove |
 | F2 | session tree | rename |
 | Delete | session tree | remove (asks while it runs) |
 | Alt+↑ / Alt+↓ | session tree | move |
@@ -85,7 +87,7 @@ prompt, `edit <path>` to simulate an edit and `exit` to end it.
 | Ctrl+Shift+C / V | terminal | copy / paste |
 | Ctrl+Shift+G | terminal | git overview filtered to this session |
 | Shift+Enter | terminal | new line in the Claude Code prompt |
-| Ctrl+click | terminal | open a link |
+| click | terminal | open a link (plain addresses and OSC 8 links) |
 
 Ctrl+C always goes to the terminal.
 
