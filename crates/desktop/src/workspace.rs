@@ -16,7 +16,7 @@ use infrastructure::claude::{self, HookEvent, StatusReport};
 use infrastructure::git::{self, CommitLog, CommitPlace, DiffNote, DiffResult};
 use infrastructure::paths::{AppPaths, write_atomic};
 use infrastructure::pty::StartSpec;
-use infrastructure::store::SessionStore;
+use infrastructure::store::{SessionStore, UpdateSource};
 use infrastructure::terminal::{Terminal, TerminalListener};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
@@ -741,8 +741,12 @@ impl Workspace {
                 if let Some(ws) = weak.upgrade()
                     && let Some(app) = ws.app()
                 {
-                    // The address in the form, even before it is saved.
-                    let url = ws.window.get_settings().update_server.to_string();
+                    // The choice in the form, even before it is saved.
+                    let data = ws.window.get_settings();
+                    let url = match data.update_source {
+                        0 => util::GITHUB_UPDATES.to_owned(),
+                        _ => data.update_server.trim().to_owned(),
+                    };
                     crate::updates_ui::check_now(&app, url);
                 }
             }
@@ -1887,6 +1891,11 @@ impl Workspace {
                 "cs" => 2,
                 _ => 0,
             },
+            update_source: match config.update_source {
+                Some(UpdateSource::Server) => 1,
+                Some(UpdateSource::Off) => 2,
+                _ => 0,
+            },
             update_server: config.update_server.into(),
         });
         crate::updates_ui::show_state(&app, &self.window);
@@ -1924,6 +1933,11 @@ impl Workspace {
                 _ => String::new(),
             };
             config.update_server = data.update_server.trim().to_owned();
+            config.update_source = Some(match data.update_source {
+                1 => UpdateSource::Server,
+                2 => UpdateSource::Off,
+                _ => UpdateSource::Github,
+            });
             let normalized = config.clone().normalized();
             *config = normalized;
         }

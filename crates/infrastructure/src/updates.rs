@@ -554,6 +554,78 @@ mod tests {
         assert!(!serde_json::to_string(&manifest).unwrap().contains("arch"));
     }
 
+    /// A server laid out like GitHub releases: files under `latest/download/`
+    /// answer with a redirect to where they are stored.
+    fn github_like_server(manifest: Vec<u8>, signature: String, package: Vec<u8>) -> String {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        std::thread::spawn(move || {
+            for request in server.incoming_requests() {
+                let url = request.url().to_owned();
+                let response = match url.as_str() {
+                    "/latest/download/latest.json" => {
+                        tiny_http::Response::from_data(manifest.clone())
+                    }
+                    "/latest/download/latest.json.sig" => {
+                        tiny_http::Response::from_data(signature.clone().into_bytes())
+                    }
+                    "/latest/download/repohive_9.9.9-1_amd64.deb" => {
+                        tiny_http::Response::from_data(Vec::new())
+                            .with_status_code(302)
+                            .with_header(
+                                format!("Location: http://127.0.0.1:{port}/storage/pkg")
+                                    .parse::<tiny_http::Header>()
+                                    .unwrap(),
+                            )
+                    }
+                    "/storage/pkg" => tiny_http::Response::from_data(package.clone()),
+                    _ => tiny_http::Response::from_data(Vec::new()).with_status_code(404),
+                };
+                let _ = request.respond(response);
+            }
+        });
+        format!("http://127.0.0.1:{port}/latest/download/")
+    }
+
+    #[test]
+    fn checks_and_downloads_through_redirects() {
+        let signing = key();
+        let public = BASE64.encode(signing.verifying_key().to_bytes());
+        let package = b"package bytes".to_vec();
+        let manifest = serde_json::to_vec_pretty(&Manifest {
+            version: "9.9.9".into(),
+            published: "2026-11-29T12:00:00Z".into(),
+            notes: String::new(),
+            linux: Some(Asset {
+                file: "repohive_9.9.9-1_amd64.deb".into(),
+                sha256: sha256_hex(&package),
+                size: package.len() as u64,
+            }),
+            windows: None,
+            arch: None,
+        })
+        .unwrap();
+        let signature = BASE64.encode(signing.sign(&manifest).to_bytes());
+        let base = github_like_server(manifest, signature, package.clone());
+
+        let client = UpdateClient::new(&base, &public).unwrap();
+        let checked = client.check().unwrap();
+        assert_eq!(checked.version, "9.9.9");
+        let dir = std::env::temp_dir().join(format!("repohive-update-{}", uuid::Uuid::new_v4()));
+        let path = client
+            .download(checked.linux.as_ref().unwrap(), &dir, |_, _| {})
+            .unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), package);
+
+        let mut wrong = checked.linux.clone().unwrap();
+        wrong.sha256 = sha256_hex(b"other");
+        assert!(matches!(
+            client.download(&wrong, &dir, |_, _| {}),
+            Err(UpdateError::ChecksumMismatch)
+        ));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn hashes_hex() {
         assert_eq!(

@@ -140,12 +140,12 @@ sudo apt install ./repohive_<version>-1_amd64.deb          # Debian, Ubuntu, Min
 sudo pacman -U repohive-<version>-1-x86_64.pkg.tar.zst     # Arch, CachyOS, Manjaro
 ```
 
-RepoHive can update itself from your own update server: nginx in Docker
-(`packaging/update-server`, port 8099). The app downloads `latest.json`, checks its Ed25519
-signature against the key built into it, downloads the package, checks its SHA-256 and installs
-it (`pkexec apt-get install` on Debian/Ubuntu, `pkexec pacman -U` on Arch, the NSIS
-installer on Windows). The server
-address is set in Settings; with no address the app never checks.
+RepoHive updates itself from the releases on GitHub by default. It downloads `latest.json`,
+checks its Ed25519 signature against the key built into the app, downloads the package for the
+system, checks its SHA-256 and installs it (`pkexec apt-get install` on Debian/Ubuntu,
+`pkexec pacman -U` on Arch, the NSIS installer on Windows). Settings › Updates can switch to
+an own update server instead (nginx in Docker, `packaging/update-server`, port 8099, for
+example reachable only through a VPN) or turn updates off.
 
 One-time setup of the signing key (the private key stays in `~/.config/repohive-release/`,
 back it up):
@@ -159,6 +159,11 @@ Releasing a version:
 ```bash
 scripts/release.sh 0.2.0 "What is new"
 ```
+
+The script sets the version, runs the checks, commits, tags and pushes. GitHub Actions builds
+the packages and creates the release; the script waits for it, signs `latest.json` for those
+packages and attaches it to the release, and publishes the same packages on the own update
+server. `--no-server` skips the server, `--local` builds everything locally for the server only.
 
 ## Known limitations
 

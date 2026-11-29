@@ -12,6 +12,17 @@ use crate::paths::write_atomic;
 
 pub const DEFAULT_COMMAND: &str = "claude";
 
+/// Where the app looks for updates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateSource {
+    /// The releases of the project on GitHub.
+    Github,
+    /// The server in `update_server` (e.g. one reachable only through a VPN).
+    Server,
+    Off,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct KnownWorkspace {
     pub path: String,
@@ -41,6 +52,10 @@ pub struct Config {
     /// "" (system), "en" or "cs".
     pub language: String,
     pub side_panel_width: f32,
+    /// `None` in configurations from before the choice existed; filled in
+    /// when the configuration is loaded.
+    #[serde(default)]
+    pub update_source: Option<UpdateSource>,
     pub update_server: String,
     pub workspaces: Vec<KnownWorkspace>,
 }
@@ -66,6 +81,7 @@ impl Default for Config {
             terminal_font: String::new(),
             language: String::new(),
             side_panel_width: 360.0,
+            update_source: Some(UpdateSource::Github),
             update_server: String::new(),
             workspaces: Vec::new(),
         }
@@ -90,7 +106,27 @@ impl Config {
         self.terminal_font_size = self.terminal_font_size.clamp(MIN_FONT_SIZE, MAX_FONT_SIZE);
         self.scroll_speed = self.scroll_speed.clamp(MIN_SCROLL_SPEED, MAX_SCROLL_SPEED);
         self.side_panel_width = self.side_panel_width.clamp(220.0, 900.0);
+        self.update_server = self.update_server.trim().to_owned();
+        if self.update_source.is_none() {
+            // Older configurations: a server that was set stays in use.
+            self.update_source = Some(if self.update_server.is_empty() {
+                UpdateSource::Github
+            } else {
+                UpdateSource::Server
+            });
+        }
         self
+    }
+
+    /// The address to check for updates, or `None` when checks are off.
+    pub fn update_url(&self, github: &str) -> Option<String> {
+        match self.update_source.unwrap_or(UpdateSource::Github) {
+            UpdateSource::Github => Some(github.to_owned()),
+            UpdateSource::Server if !self.update_server.trim().is_empty() => {
+                Some(self.update_server.trim().to_owned())
+            }
+            UpdateSource::Server | UpdateSource::Off => None,
+        }
     }
 
     pub fn known(&self, path: &str) -> Option<&KnownWorkspace> {
@@ -303,6 +339,30 @@ mod tests {
         store.rename("a", "Mine").unwrap();
         assert!(!store.set_title("a", "Other").unwrap());
         assert_eq!(store.find("a").unwrap().name, "Mine");
+    }
+
+    #[test]
+    fn older_configs_keep_their_update_server() {
+        let with_server: Config =
+            serde_json::from_str(r#"{"update_server": "http://updates.example.invalid:8099/"}"#)
+                .unwrap();
+        let with_server = with_server.normalized();
+        assert_eq!(with_server.update_source, Some(UpdateSource::Server));
+        assert_eq!(
+            with_server.update_url("https://github.invalid/").as_deref(),
+            Some("http://updates.example.invalid:8099/")
+        );
+        let without: Config = serde_json::from_str(r#"{"update_server": ""}"#).unwrap();
+        let without = without.normalized();
+        assert_eq!(
+            without.update_url("https://github.invalid/").as_deref(),
+            Some("https://github.invalid/")
+        );
+        let off = Config {
+            update_source: Some(UpdateSource::Off),
+            ..Config::default()
+        };
+        assert_eq!(off.update_url("https://github.invalid/"), None);
     }
 
     #[test]

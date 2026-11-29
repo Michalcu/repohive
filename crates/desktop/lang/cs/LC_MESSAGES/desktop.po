@@ -82,11 +82,26 @@ msgstr "Zobrazí soubory ignorované gitem, které se změnily za posledních 24
 msgid "Show recently changed ignored files"
 msgstr "Zobrazit nedávno změněné ignorované soubory"
 
-msgid "Update server"
-msgstr "Server aktualizací"
+msgid "Updates"
+msgstr "Aktualizace"
 
-msgid "Address of the server with signed updates, for example http://server:8099/. Empty turns update checks off."
-msgstr "Adresa serveru s podepsanými aktualizacemi, například http://server:8099/. Prázdné pole kontrolu aktualizací vypne."
+msgid "Checks the signed releases of the project on GitHub at start and twice a day."
+msgstr "Kontroluje podepsaná vydání projektu na GitHubu při spuštění a dvakrát denně."
+
+msgid "Address of a server with signed updates, for example http://server:8099/."
+msgstr "Adresa serveru s podepsanými aktualizacemi, například http://server:8099/."
+
+msgid "The app does not look for updates."
+msgstr "Aplikace aktualizace nehledá."
+
+msgid "GitHub Releases"
+msgstr "GitHub Releases"
+
+msgid "Own server"
+msgstr "Vlastní server"
+
+msgid "Off"
+msgstr "Vypnuto"
 
 msgid "Version {}"
 msgstr "Verze {}"

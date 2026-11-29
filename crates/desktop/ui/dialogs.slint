@@ -200,9 +200,13 @@ export component SettingsDialog inherits Modal {
                 }
             }
             Field {
-                label: @tr("Update server");
-                hint: @tr("Address of the server with signed updates, for example http://server:8099/. Empty turns update checks off.");
-                LineEdit {
+                label: @tr("Updates");
+                hint: root.data.update-source == 0 ? @tr("Checks the signed releases of the project on GitHub at start and twice a day.") : root.data.update-source == 1 ? @tr("Address of a server with signed updates, for example http://server:8099/.") : @tr("The app does not look for updates.");
+                ComboBox {
+                    model: [@tr("GitHub Releases"), @tr("Own server"), @tr("Off")];
+                    current-index <=> root.data.update-source;
+                }
+                if root.data.update-source == 1: LineEdit {
                     text <=> root.data.update-server;
                     placeholder-text: "http://…";
                 }
@@ -216,7 +220,7 @@ export component SettingsDialog inherits Modal {
                 }
                 Button {
                     text: @tr("Check now");
-                    enabled: root.data.update-server != "";
+                    enabled: root.data.update-source == 0 || (root.data.update-source == 1 && root.data.update-server != "");
                     clicked => { root.check-updates(); }
                 }
                 if root.update-available: Button {

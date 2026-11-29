@@ -96,6 +96,10 @@ pub fn mono_font() -> &'static str {
 
 pub const SOURCE_URL: &str = "https://github.com/Michalcu/repohive";
 
+/// The files of the newest GitHub release: latest.json, its signature and
+/// the packages it names.
+pub const GITHUB_UPDATES: &str = "https://github.com/Michalcu/repohive/releases/latest/download/";
+
 /// The list of third-party licenses: next to the program (Windows, zip),
 /// in the package documentation (Linux), or else on the project page.
 pub fn third_party_licenses() -> String {

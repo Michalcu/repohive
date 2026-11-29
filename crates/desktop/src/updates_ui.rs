@@ -31,13 +31,20 @@ pub struct UpdateState {
     server: Arc<Mutex<String>>,
 }
 
+/// The configured update address; empty when checks are off.
+fn update_url(app: &App) -> String {
+    app.config
+        .borrow()
+        .update_url(crate::util::GITHUB_UPDATES)
+        .unwrap_or_default()
+}
+
 fn client(url: &str) -> Result<UpdateClient, UpdateError> {
     UpdateClient::new(url, PUBLIC_KEY)
 }
 
 pub fn start(app: &Rc<App>) {
-    *app.updates.server.lock().expect("server poisoned") =
-        app.config.borrow().update_server.clone();
+    *app.updates.server.lock().expect("server poisoned") = update_url(app);
     let server = app.updates.server.clone();
     let spawned = std::thread::Builder::new()
         .name("update-check".into())
@@ -59,8 +66,7 @@ pub fn start(app: &Rc<App>) {
 }
 
 pub fn settings_changed(app: &Rc<App>) {
-    *app.updates.server.lock().expect("server poisoned") =
-        app.config.borrow().update_server.clone();
+    *app.updates.server.lock().expect("server poisoned") = update_url(app);
 }
 
 fn set_status(app: &App, code: &str, detail: &str) {
@@ -131,7 +137,7 @@ pub fn install(app: &Rc<App>) {
         set_status(app, "error", "no download folder");
         return;
     };
-    let url = app.config.borrow().update_server.clone();
+    let url = update_url(app);
     set_status(app, "downloading", &manifest.version);
     std::thread::spawn(move || {
         let downloaded = client(&url).and_then(|client| client.download(&asset, &dir, |_, _| {}));

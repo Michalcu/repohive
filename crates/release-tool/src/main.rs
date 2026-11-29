@@ -10,6 +10,11 @@
 //!   release-tool publish --version 0.2.0 --dist dist/0.2.0 --www <dir> [--notes TEXT]
 //!       Copies the packages to <www>/<version>/, writes and signs latest.json
 //!       and regenerates the download page index.html.
+//!
+//!   release-tool github --version 0.2.0 --dist <dir> [--notes TEXT]
+//!       Writes and signs latest.json for the packages of one GitHub release
+//!       (downloaded into <dir>); the files are named without folders, as the
+//!       app fetches them next to latest.json from the release.
 
 use std::path::{Path, PathBuf};
 
@@ -27,11 +32,13 @@ fn main() -> anyhow::Result<()> {
         Some("keygen") => keygen(args.iter().any(|a| a == "--force")),
         Some("check") => check_key().map(|_| println!("The signing key is fine.")),
         Some("publish") => publish(&Options::parse(&args[1..])?),
+        Some("github") => github(&Options::parse_github(&args[1..])?),
         _ => {
             eprintln!(
                 "usage: release-tool keygen [--force]\n       \
                  release-tool check\n       \
-                 release-tool publish --version V --dist DIR --www DIR [--notes TEXT]"
+                 release-tool publish --version V --dist DIR --www DIR [--notes TEXT]\n       \
+                 release-tool github --version V --dist DIR [--notes TEXT]"
             );
             std::process::exit(2);
         }
@@ -134,6 +141,72 @@ impl Options {
             notes: value("--notes").unwrap_or_default(),
         })
     }
+}
+
+impl Options {
+    /// Options of `github`: the manifest is written into the dist folder.
+    fn parse_github(args: &[String]) -> anyhow::Result<Self> {
+        let value = |name: &str| {
+            args.iter()
+                .position(|a| a == name)
+                .and_then(|i| args.get(i + 1))
+                .cloned()
+        };
+        let dist: PathBuf = value("--dist").context("--dist is missing")?.into();
+        Ok(Self {
+            version: value("--version").context("--version is missing")?,
+            www: dist.clone(),
+            dist,
+            notes: value("--notes").unwrap_or_default(),
+        })
+    }
+}
+
+/// A package next to latest.json, named without a folder.
+fn local_asset(source: &Path) -> anyhow::Result<Asset> {
+    let bytes = std::fs::read(source)?;
+    let name = source
+        .file_name()
+        .and_then(|n| n.to_str())
+        .context("file name")?;
+    Ok(Asset {
+        file: name.to_owned(),
+        sha256: sha256_hex(&bytes),
+        size: bytes.len() as u64,
+    })
+}
+
+/// latest.json and its signature for the packages of a GitHub release.
+fn github(options: &Options) -> anyhow::Result<()> {
+    let key = check_key()?;
+    let deb = find(&options.dist, "_amd64.deb")?;
+    let setup = find(&options.dist, "-setup.exe")?;
+    let pacman = find(&options.dist, "-x86_64.pkg.tar.zst")?;
+    if deb.is_none() && setup.is_none() && pacman.is_none() {
+        bail!(
+            "{} holds no .deb, pacman package or Windows installer.",
+            options.dist.display()
+        );
+    }
+    let manifest = Manifest {
+        version: options.version.clone(),
+        published: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        notes: options.notes.trim().to_owned(),
+        linux: deb.as_deref().map(local_asset).transpose()?,
+        windows: setup.as_deref().map(local_asset).transpose()?,
+        arch: pacman.as_deref().map(local_asset).transpose()?,
+    };
+    let bytes = serde_json::to_vec_pretty(&manifest)?;
+    let signature = BASE64.encode(key.sign(&bytes).to_bytes());
+    std::fs::write(options.dist.join(SIGNATURE_FILE), format!("{signature}\n"))?;
+    std::fs::write(options.dist.join(MANIFEST_FILE), &bytes)?;
+    println!(
+        "Signed {} and {} in {}",
+        MANIFEST_FILE,
+        SIGNATURE_FILE,
+        options.dist.display()
+    );
+    Ok(())
 }
 
 /// A file in `dir` whose name ends with a suffix (e.g. `_amd64.deb`).
