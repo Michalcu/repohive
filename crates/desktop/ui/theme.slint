@@ -1,0 +1,26 @@
+// Colors and sizes shared by all windows. Sizes derive from `base`, the text
+// size chosen in the settings; windows also use it as default-font-size.
+export global Theme {
+    out property <color> background: #1b1c1f;
+    out property <color> surface: #232428;
+    out property <color> surface-alt: #1f2023;
+    out property <color> surface-hover: #2d2f34;
+    out property <color> selection: #2c3a55;
+    out property <color> border: #34363c;
+    out property <color> text: #e8e9ec;
+    out property <color> text-muted: #9a9ca3;
+    out property <color> accent: #4c8dff;
+    out property <color> accent-muted: #26385a;
+    out property <color> success: #3fb86b;
+    out property <color> warning: #e0a63a;
+    out property <color> danger: #e5534b;
+    out property <color> neutral: #6e7179;
+    out property <color> terminal-background: #16171a;
+
+    in-out property <length> base: 14px;
+    out property <length> radius: base * 0.4;
+    out property <length> font-size-small: base * 0.86;
+    out property <length> font-size-body: base;
+    out property <length> font-size-title: base * 1.5;
+    in-out property <string> mono-font: "DejaVu Sans Mono";
+}

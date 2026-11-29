@@ -1,0 +1,157 @@
+//! Update checks against the user's update server, download and install.
+//!
+//! Network and installation run on their own threads. A separate process
+//! finishes the installation (Linux: the window in `updater.rs`, Windows: the
+//! NSIS installer), so that the running app can be replaced and restarted.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use infrastructure::updates::{self, Manifest, UpdateClient, UpdateError};
+use slint::ComponentHandle;
+
+use crate::app::{App, post};
+use crate::{Texts, WorkspaceWindow};
+
+/// Public key that verifies update signatures (made by `release-tool keygen`).
+const PUBLIC_KEY: &str = include_str!("../../../packaging/update-key.pub");
+const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Automatic checks: at start and then twice a day.
+const CHECK_INTERVAL: Duration = Duration::from_secs(12 * 60 * 60);
+
+#[derive(Default)]
+pub struct UpdateState {
+    /// The newest verified manifest when it is newer than this build.
+    available: RefCell<Option<Manifest>>,
+    /// Status code and detail for `Texts.update-status`.
+    status: RefCell<(String, String)>,
+    /// The server address the automatic check uses.
+    server: Arc<Mutex<String>>,
+}
+
+fn client(url: &str) -> Result<UpdateClient, UpdateError> {
+    UpdateClient::new(url, PUBLIC_KEY)
+}
+
+pub fn start(app: &Rc<App>) {
+    *app.updates.server.lock().expect("server poisoned") =
+        app.config.borrow().update_server.clone();
+    let server = app.updates.server.clone();
+    let spawned = std::thread::Builder::new()
+        .name("update-check".into())
+        .spawn(move || {
+            // Starting the app is not delayed by the check.
+            std::thread::sleep(Duration::from_secs(5));
+            loop {
+                let url = server.lock().map(|url| url.clone()).unwrap_or_default();
+                if !url.trim().is_empty() {
+                    let result = client(&url).and_then(|client| client.check());
+                    post(move |app| apply_check(app, result, false));
+                }
+                std::thread::sleep(CHECK_INTERVAL);
+            }
+        });
+    if let Err(error) = spawned {
+        tracing::error!(%error, "update check thread");
+    }
+}
+
+pub fn settings_changed(app: &Rc<App>) {
+    *app.updates.server.lock().expect("server poisoned") =
+        app.config.borrow().update_server.clone();
+}
+
+fn set_status(app: &App, code: &str, detail: &str) {
+    *app.updates.status.borrow_mut() = (code.to_owned(), detail.to_owned());
+    for workspace in app.workspaces.borrow().values() {
+        show_state(app, workspace.window());
+    }
+}
+
+/// Shows the update state in a workspace window (badge and settings).
+pub fn show_state(app: &App, window: &WorkspaceWindow) {
+    window.set_version(CURRENT_VERSION.into());
+    let (code, detail) = app.updates.status.borrow().clone();
+    let text = window
+        .global::<Texts>()
+        .invoke_update_status(code.into(), detail.into());
+    window.set_update_status(text);
+    window.set_update_available(app.updates.available.borrow().is_some());
+}
+
+fn apply_check(app: &App, result: Result<Manifest, UpdateError>, manual: bool) {
+    match result {
+        Ok(manifest) if updates::is_newer(&manifest.version, CURRENT_VERSION) => {
+            let code = if manifest.current_platform_asset().is_some() {
+                "available"
+            } else {
+                "no-asset"
+            };
+            let version = manifest.version.clone();
+            *app.updates.available.borrow_mut() = Some(manifest);
+            let busy = matches!(
+                app.updates.status.borrow().0.as_str(),
+                "downloading" | "installing"
+            );
+            if !busy {
+                set_status(app, code, &version);
+            }
+        }
+        Ok(_) => {
+            app.updates.available.borrow_mut().take();
+            set_status(app, "current", CURRENT_VERSION);
+        }
+        // Automatic checks only log errors (the server may be out of reach).
+        Err(error) if !manual => tracing::info!(%error, "automatic update check failed"),
+        Err(error) => set_status(app, "error", &error.to_string()),
+    }
+}
+
+pub fn check_now(app: &Rc<App>, url: String) {
+    set_status(app, "checking", "");
+    std::thread::spawn(move || {
+        let result = client(&url).and_then(|client| client.check());
+        post(move |app| apply_check(app, result, true));
+    });
+}
+
+pub fn install(app: &Rc<App>) {
+    let Some(manifest) = app.updates.available.borrow().clone() else {
+        return;
+    };
+    let Some(asset) = manifest.current_platform_asset().cloned() else {
+        set_status(app, "error", &UpdateError::NoAsset.to_string());
+        return;
+    };
+    let Some(dir) = directories::ProjectDirs::from("", "", infrastructure::paths::APP_ID)
+        .map(|dirs| dirs.cache_dir().join("updates"))
+    else {
+        set_status(app, "error", "no download folder");
+        return;
+    };
+    let url = app.config.borrow().update_server.clone();
+    set_status(app, "downloading", &manifest.version);
+    std::thread::spawn(move || {
+        let downloaded = client(&url).and_then(|client| client.download(&asset, &dir, |_, _| {}));
+        post(
+            move |app| match downloaded.and_then(|package| updates::start_install(&package)) {
+                Ok(()) => {
+                    set_status(
+                        app,
+                        if cfg!(windows) {
+                            "installing-windows"
+                        } else {
+                            "installing"
+                        },
+                        "",
+                    );
+                    // The running app must end so that it can be replaced.
+                    let _ = slint::quit_event_loop();
+                }
+                Err(error) => set_status(app, "error", &error.to_string()),
+            },
+        );
+    });
+}

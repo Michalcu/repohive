@@ -1,0 +1,145 @@
+# RepoHive
+
+A desktop workbench for running several [Claude Code](https://code.claude.com/docs) sessions
+over one workspace that holds many git repositories.
+
+RepoHive is built for the "agent workspace" layout: a folder you start `claude` from, with
+dozens of nested repositories, submodules and worktrees, where one task often changes several
+repositories at once. It works just as well with a single repository or a folder without git.
+
+> RepoHive is an independent project for use with Claude Code. It is not affiliated with or
+> endorsed by Anthropic.
+
+## What it does
+
+- **Your own session tree.** Keep the sessions you are working on as a plan: create, rename
+  (F2), reorder (drag or Alt+↑/↓) and remove them. Nothing is added on its own and nothing
+  starts on its own after a restart; a session starts (or resumes) when you select it.
+- **A real terminal per session.** Each session is a pseudo-terminal running `claude` in the
+  workspace folder, with colors, mouse support, 10 000 lines of history and a terminal renderer
+  of its own. Switching sessions never loses output.
+- **Session state** from Claude Code hooks: not started, ready, waiting for you, working,
+  finished in background, ended. States differ by shape and text, not only by color. The
+  terminal header shows model, effort, context use (with a warning from 80 %) and cost.
+- **Hidden sessions.** Conversations of the workspace that are not in the tree, including
+  those started outside RepoHive, searchable by name and first message. Choosing one returns it
+  to the tree and resumes it.
+- **Read-only git overview** of every repository in the workspace: branch or detached commit,
+  ahead/behind, changed files with their status, diffs against HEAD, submodules and worktrees,
+  grouped by top-level folder.
+- **Which session changed what.** Files edited by a session (its `Edit`, `Write`,
+  `MultiEdit` and `NotebookEdit` tool calls, including subagents) are attributed to it.
+  Changes without such a record (shell commands, generators) are attributed by time and marked
+  "likely". A side panel next to the terminal shows the changes of that session and the recent
+  commits of a repository with a branch graph.
+- One window per workspace, colored so you can tell windows apart. English and Czech UI.
+
+### Rules it keeps
+
+- **Git is never changed.** Only `status`, `diff`, `rev-parse` and `log` run, always with
+  `GIT_OPTIONAL_LOCKS=0`, so refreshing never takes the index lock while agents commit. A test
+  guards the list.
+- **Nothing is written into the workspace.** Hooks and the status line reach Claude Code
+  through `claude --settings <file>`, and that file lives in RepoHive's own data folder.
+- **Transcripts are only read.**
+
+## Requirements
+
+- Linux or Windows (macOS should work but is untested).
+- `git` and Claude Code (`claude`) on the PATH of your login shell. The session command can be
+  changed in Settings, for example to a wrapper.
+- To build: Rust (edition 2024) and, on Linux, the usual Slint dependencies (fontconfig,
+  xkbcommon, a GL driver).
+
+## Build and run
+
+```bash
+cargo run -p desktop --release            # opens the list of workspaces
+cargo run -p desktop --release -- ~/work   # opens a workspace directly
+```
+
+Data lives in `~/.config/repohive` (`%APPDATA%\repohive` on Windows). Set
+`REPOHIVE_CONFIG_DIR` to use another folder, for example while trying things out.
+
+### Trying it without Claude Code
+
+```bash
+scripts/make-test-workspace.sh /tmp/rh-test       # made-up multi-repo workspace
+REPOHIVE_CONFIG_DIR=/tmp/rh-config cargo run -p desktop -- /tmp/rh-test
+```
+
+Then set `scripts/fake-claude.sh` (full path) as the session command in Settings. It prints
+its arguments and calls the hooks and the status line; type `ask` to simulate a permission
+prompt, `edit <path>` to simulate an edit and `exit` to end it.
+
+## Keyboard
+
+| Keys | Where | Action |
+|---|---|---|
+| ↑ / ↓ | session tree | select a session |
+| Enter | session tree | go to its terminal |
+| F2 | session tree | rename |
+| Delete | session tree | remove (asks while it runs) |
+| Alt+↑ / Alt+↓ | session tree | move |
+| Ctrl+Shift+↑ / ↓ | terminal | previous / next session |
+| Ctrl+Shift+C / V | terminal | copy / paste |
+| Ctrl+Shift+G | terminal | git overview filtered to this session |
+| Shift+Enter | terminal | new line in the Claude Code prompt |
+| Ctrl+click | terminal | open a link |
+
+Ctrl+C always goes to the terminal.
+
+## Development
+
+```bash
+scripts/ci.sh             # formatting, clippy, tests, translation coverage
+scripts/ci.sh --windows   # also clippy for Windows (needs mingw-w64)
+```
+
+The architecture is described in [docs/architecture.md](docs/architecture.md).
+
+### Translations
+
+UI texts live in the `.slint` files inside `@tr(...)`. Translations are gettext files in
+`crates/desktop/lang/<language>/LC_MESSAGES/desktop.po`, bundled into the binary at build time.
+`python3 -I scripts/extract-strings.py` prints a template with every string;
+`scripts/check-translations.py` lists strings a translation is missing.
+
+## Packages and updates
+
+```bash
+scripts/package.sh            # .deb + AppImage + Windows zip and installer into dist/<version>/
+```
+
+Needs `cargo-deb`, optionally `appimagetool`, and `mingw-w64` with `nsis` for Windows.
+
+RepoHive can update itself from your own update server: nginx in Docker
+(`packaging/update-server`, port 8099). The app downloads `latest.json`, checks its Ed25519
+signature against the key built into it, downloads the package, checks its SHA-256 and installs
+it (`pkexec apt-get install` on Debian/Ubuntu, the NSIS installer on Windows). The server
+address is set in Settings; with no address the app never checks.
+
+One-time setup of the signing key (the private key stays in `~/.config/repohive-release/`,
+back it up):
+
+```bash
+cargo run -p release-tool -- keygen
+```
+
+Releasing a version:
+
+```bash
+scripts/release.sh 0.2.0 "What is new"
+```
+
+## Known limitations
+
+- When two sessions edit the same file, its diff is shared.
+- Attribution by time is a guess and is kept in memory until the app restarts.
+- The server state in the commit graph is as of the last `git fetch`; RepoHive never fetches.
+- Ignored files are listed only when turned on in Settings; files matching the exclude patterns
+  are never listed, but check the patterns if your workspace holds decrypted secrets.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

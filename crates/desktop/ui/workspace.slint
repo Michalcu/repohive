@@ -1,0 +1,681 @@
+import { Button, LineEdit, ComboBox } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Texts } from "texts.slint";
+import { SessionItem, SessionHeader, GitRow, DiffRow, CommitRow, HiddenItem, SettingsData } from "types.slint";
+import { StatusMark, StatusPill, ToolButton, Muted, WorkspaceBadge } from "widgets.slint";
+import { TerminalArea } from "terminal.slint";
+import { GitPage, ChangeList, DiffView, CommitList } from "git.slint";
+import { HiddenDialog, SettingsDialog, ConfirmDialog } from "dialogs.slint";
+
+// The session tree: selection with arrows, F2 renames, Delete removes,
+// Alt+arrows and dragging change the order.
+component SessionTree inherits Rectangle {
+    in property <[SessionItem]> sessions;
+    in property <int> active-index: -1;
+    in-out property <string> renaming-key;
+    in-out property <string> rename-text;
+    callback select(key: string, focus-terminal: bool);
+    callback activate();
+    callback rename(key: string, name: string);
+    callback remove(key: string);
+    callback move(key: string, delta: int);
+    callback reorder(from: int, to: int);
+    callback create();
+
+    property <length> row-height: Theme.base * 2.4;
+    property <int> drag-from: -1;
+    property <int> drag-to: -1;
+
+    public function focus-tree() {
+        scope.focus();
+    }
+
+    function start-rename(index: int) {
+        if index >= 0 && index < root.sessions.length {
+            root.rename-text = root.sessions[index].name;
+            root.renaming-key = root.sessions[index].key;
+        }
+    }
+
+    background: Theme.surface-alt;
+
+    scope := FocusScope {
+        key-pressed(event) => {
+            if root.renaming-key != "" {
+                return reject;
+            }
+            if root.sessions.length == 0 {
+                return reject;
+            }
+            if event.modifiers.alt && event.text == Key.UpArrow && root.active-index > 0 {
+                root.move(root.sessions[root.active-index].key, -1);
+                return accept;
+            }
+            if event.modifiers.alt && event.text == Key.DownArrow && root.active-index >= 0 && root.active-index < root.sessions.length - 1 {
+                root.move(root.sessions[root.active-index].key, 1);
+                return accept;
+            }
+            if event.text == Key.UpArrow {
+                root.select(root.sessions[max(root.active-index - 1, 0)].key, false);
+                return accept;
+            }
+            if event.text == Key.DownArrow {
+                root.select(root.sessions[min(root.active-index + 1, root.sessions.length - 1)].key, false);
+                return accept;
+            }
+            if root.active-index < 0 {
+                return reject;
+            }
+            if event.text == Key.F2 {
+                root.start-rename(root.active-index);
+                return accept;
+            }
+            if event.text == Key.Delete {
+                root.remove(root.sessions[root.active-index].key);
+                return accept;
+            }
+            if event.text == Key.Return {
+                root.activate();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    VerticalLayout {
+        Rectangle {
+            height: Theme.base * 2.6;
+            HorizontalLayout {
+                padding-left: Theme.base * 0.7;
+                padding-right: Theme.base * 0.4;
+                Text {
+                    text: @tr("Sessions");
+                    color: Theme.text-muted;
+                    font-size: Theme.font-size-small;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                ToolButton {
+                    text: @tr("+ New");
+                    y: (parent.height - self.height) / 2;
+                    clicked => { root.create(); }
+                }
+            }
+        }
+        Rectangle {
+            border-width: scope.has-focus ? 1px : 0px;
+            border-color: Theme.accent;
+            if root.sessions.length == 0: Muted {
+                x: Theme.base * 0.8;
+                y: Theme.base * 0.6;
+                width: parent.width - Theme.base * 1.6;
+                text: @tr("No sessions yet. Create one with + New; it starts when you select it.");
+            }
+            Flickable {
+                content-height: root.sessions.length * root.row-height;
+                for item[index] in root.sessions: Rectangle {
+                    y: index * root.row-height;
+                    height: root.row-height;
+                    background: item.active ? Theme.selection : touch.has-hover ? Theme.surface-hover : transparent;
+                    HorizontalLayout {
+                        padding-left: Theme.base * 0.7;
+                        padding-right: Theme.base * 0.5;
+                        spacing: Theme.base * 0.55;
+                        StatusMark {
+                            status: item.status;
+                            y: (parent.height - self.height) / 2;
+                        }
+                        if root.renaming-key != item.key: Text {
+                            text: item.name;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                            font-weight: item.active ? 600 : 400;
+                        }
+                        if root.renaming-key == item.key: LineEdit {
+                            text <=> root.rename-text;
+                            horizontal-stretch: 1;
+                            init => {
+                                self.focus();
+                                self.select-all();
+                            }
+                            accepted(text) => {
+                                root.rename(item.key, text);
+                                root.renaming-key = "";
+                                scope.focus();
+                            }
+                            key-pressed(event) => {
+                                if event.text == Key.Escape {
+                                    root.renaming-key = "";
+                                    scope.focus();
+                                    return accept;
+                                }
+                                return reject;
+                            }
+                        }
+                    }
+                    touch := TouchArea {
+                        enabled: root.renaming-key != item.key;
+                        property <length> press-y;
+                        pointer-event(event) => {
+                            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                                self.press-y = self.mouse-y;
+                                root.drag-from = index;
+                                root.drag-to = index;
+                            }
+                            if event.kind == PointerEventKind.up && event.button == PointerEventButton.left {
+                                if root.drag-from >= 0 && root.drag-to != root.drag-from {
+                                    root.reorder(root.drag-from, root.drag-to);
+                                } else {
+                                    root.select(item.key, true);
+                                }
+                                root.drag-from = -1;
+                                root.drag-to = -1;
+                            }
+                        }
+                        moved => {
+                            if self.pressed && root.drag-from >= 0 {
+                                root.drag-to = max(0, min(root.sessions.length - 1, index + round((self.mouse-y - self.press-y) / root.row-height)));
+                            }
+                        }
+                        double-clicked => { root.start-rename(index); }
+                    }
+                }
+                if root.drag-from >= 0 && root.drag-to != root.drag-from: Rectangle {
+                    y: (root.drag-to > root.drag-from ? root.drag-to + 1 : root.drag-to) * root.row-height - 1px;
+                    height: 2px;
+                    background: Theme.accent;
+                }
+            }
+        }
+        Muted {
+            height: self.preferred-height + Theme.base;
+            vertical-alignment: center;
+            x: Theme.base * 0.7;
+            width: parent.width - Theme.base * 1.4;
+            text: @tr("F2 rename · Del remove · Alt+↑↓ move · Ctrl+Shift+↑↓ switch from the terminal");
+        }
+    }
+}
+
+export component WorkspaceWindow inherits Window {
+    in property <string> workspace-name;
+    in property <string> workspace-path;
+    in property <color> tint;
+    in property <string> initials;
+    in property <length> font-base: 14px;
+
+    in-out property <string> page: "sessions";
+    in property <[SessionItem]> sessions;
+    in property <int> active-index: -1;
+    in-out property <string> renaming-key;
+    in-out property <string> rename-text;
+    in property <bool> has-session;
+    in property <SessionHeader> header;
+    in property <string> start-error;
+
+    in property <image> frame;
+    in property <int> scroll-offset;
+    in property <int> scroll-history;
+    in property <int> scroll-screen;
+
+    in-out property <bool> side-visible: true;
+    in-out property <int> side-tab: 0;
+    in-out property <length> side-width: 360px;
+    in property <[GitRow]> side-rows;
+    in property <string> side-diff-title;
+    in property <string> side-diff-subtitle;
+    in property <[DiffRow]> side-diff-rows;
+    in property <string> side-diff-note;
+    in property <[string]> commit-repos;
+    in-out property <int> commit-repo-index;
+    in property <[CommitRow]> commits;
+    in property <string> commits-empty;
+
+    in property <[GitRow]> git-rows;
+    in property <[string]> git-filter-options;
+    in-out property <int> git-filter-index;
+    in-out property <bool> git-only-changed: true;
+    in property <string> git-summary;
+    in property <bool> git-busy;
+    in property <string> git-empty;
+    in property <string> diff-title;
+    in property <string> diff-subtitle;
+    in property <[DiffRow]> diff-rows;
+    in property <string> diff-note;
+    in property <int> changed-repos;
+
+    in-out property <bool> hidden-visible;
+    in property <[HiddenItem]> hidden-items;
+    in property <string> hidden-error;
+    in-out property <string> hidden-query;
+
+    in-out property <bool> settings-visible;
+    in-out property <SettingsData> settings;
+    in property <string> version;
+    in property <string> update-status;
+    in property <bool> update-available;
+
+    in-out property <string> confirm-key;
+    in property <string> confirm-message;
+
+    in-out property <string> message;
+
+    callback new-session();
+    callback select-session(key: string, focus-terminal: bool);
+    callback rename-session(key: string, name: string);
+    callback remove-session(key: string);
+    callback confirm-remove(key: string);
+    callback move-session(key: string, delta: int);
+    callback reorder-sessions(from: int, to: int);
+    callback start-session();
+    callback show-page(page: string);
+
+    callback key(text: string, control: bool, alt: bool, shift: bool, meta: bool) -> bool;
+    callback pointer(kind: int, button: int, x: length, y: length, control: bool, alt: bool, shift: bool);
+    callback scrolled(delta-y: length, x: length, y: length, control: bool, shift: bool);
+    callback geometry(width: length, height: length);
+    callback focus-changed(focused: bool);
+
+    callback side-tab-changed(tab: int);
+    callback side-file-selected(repo: int, file: int);
+    callback commit-repo-selected(index: int);
+    callback side-resized(width: length);
+
+    callback git-refresh();
+    callback git-filter-changed(index: int);
+    callback git-only-changed-toggled(value: bool);
+    callback git-file-selected(repo: int, file: int);
+
+    callback open-hidden();
+    callback hidden-search(text: string);
+    callback restore-session(id: string);
+    callback open-settings();
+    callback save-settings(data: SettingsData);
+    callback check-updates();
+    callback install-update();
+    callback open-home();
+
+    public function focus-terminal() {
+        term.focus-terminal();
+    }
+
+    public function focus-tree() {
+        tree.focus-tree();
+    }
+
+    title: root.workspace-name + " – RepoHive";
+    preferred-width: 1400px;
+    preferred-height: 900px;
+    min-width: 900px;
+    min-height: 560px;
+    background: Theme.background;
+    icon: @image-url("../../../packaging/icons/repohive.png");
+    default-font-size: root.font-base;
+    init => {
+        Theme.base = root.font-base;
+    }
+    changed font-base => {
+        Theme.base = root.font-base;
+    }
+
+    VerticalLayout {
+        // Top bar in the workspace color, so that every window shows which
+        // workspace it belongs to.
+        Rectangle {
+            height: Theme.base * 0.3;
+            background: root.tint;
+        }
+        Rectangle {
+            height: Theme.base * 3;
+            background: Theme.surface;
+            HorizontalLayout {
+                padding-left: Theme.base * 0.6;
+                padding-right: Theme.base * 0.6;
+                spacing: Theme.base * 0.5;
+                WorkspaceBadge {
+                    initials: root.initials;
+                    tint: root.tint;
+                    y: (parent.height - self.height) / 2;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    Text {
+                        text: root.workspace-name;
+                        color: Theme.text;
+                        font-weight: 600;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: root.workspace-path;
+                        color: Theme.text-muted;
+                        font-size: Theme.base * 0.75;
+                        overflow: elide;
+                    }
+                }
+                ToolButton {
+                    y: (parent.height - self.height) / 2;
+                    text: @tr("Sessions");
+                    active: root.page == "sessions";
+                    clicked => { root.show-page("sessions"); }
+                }
+                ToolButton {
+                    y: (parent.height - self.height) / 2;
+                    text: @tr("Git overview");
+                    active: root.page == "git";
+                    badge: root.changed-repos;
+                    clicked => { root.show-page("git"); }
+                }
+                ToolButton {
+                    y: (parent.height - self.height) / 2;
+                    text: @tr("Hidden sessions");
+                    clicked => { root.open-hidden(); }
+                }
+                ToolButton {
+                    y: (parent.height - self.height) / 2;
+                    text: @tr("Settings");
+                    badge: root.update-available ? 1 : 0;
+                    clicked => { root.open-settings(); }
+                }
+                ToolButton {
+                    y: (parent.height - self.height) / 2;
+                    text: @tr("Workspaces");
+                    clicked => { root.open-home(); }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            tree := SessionTree {
+                width: Theme.base * 18;
+                sessions: root.sessions;
+                active-index: root.active-index;
+                renaming-key <=> root.renaming-key;
+                rename-text <=> root.rename-text;
+                select(key, focus-terminal) => { root.select-session(key, focus-terminal); }
+                activate => { root.focus-terminal(); }
+                rename(key, name) => { root.rename-session(key, name); }
+                remove(key) => { root.remove-session(key); }
+                move(key, delta) => { root.move-session(key, delta); }
+                reorder(from, to) => { root.reorder-sessions(from, to); }
+                create => { root.new-session(); }
+            }
+            Rectangle {
+                width: 1px;
+                background: Theme.border;
+            }
+
+            // The terminal keeps its size while the git page covers it, so
+            // that switching pages never resizes running sessions.
+            main := Rectangle {
+                VerticalLayout {
+                    if root.has-session: Rectangle {
+                        height: Theme.base * 2.6;
+                        background: Theme.surface-alt;
+                        HorizontalLayout {
+                            padding-left: Theme.base * 0.7;
+                            padding-right: Theme.base * 0.5;
+                            spacing: Theme.base * 0.7;
+                            Text {
+                                text: root.header.name;
+                                color: Theme.text;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                            }
+                            StatusPill {
+                                y: (parent.height - self.height) / 2;
+                                status: root.header.status;
+                                exit-code: root.header.exit-code;
+                            }
+                            if root.header.model != "": Text {
+                                text: root.header.model + (root.header.effort != "" ? " · " + root.header.effort : "");
+                                color: Theme.text-muted;
+                                font-size: Theme.font-size-small;
+                                vertical-alignment: center;
+                            }
+                            if root.header.context-known: Text {
+                                text: (root.header.context-percent >= 80 ? "⚠ " : "") + @tr("context {}%", round(root.header.context-percent));
+                                color: root.header.context-percent >= 80 ? Theme.warning : Theme.text-muted;
+                                font-size: Theme.font-size-small;
+                                font-weight: root.header.context-percent >= 80 ? 700 : 400;
+                                vertical-alignment: center;
+                            }
+                            if root.header.cost != "": Text {
+                                text: root.header.cost;
+                                color: Theme.text-muted;
+                                font-size: Theme.font-size-small;
+                                vertical-alignment: center;
+                            }
+                            if root.header.status == "exited" || root.header.status == "not-started": Button {
+                                text: root.header.status == "exited" ? @tr("Start again") : @tr("Start");
+                                primary: true;
+                                clicked => { root.start-session(); }
+                            }
+                            ToolButton {
+                                y: (parent.height - self.height) / 2;
+                                text: root.side-visible ? @tr("Hide panel") : @tr("Changes panel");
+                                clicked => { root.side-visible = !root.side-visible; }
+                            }
+                        }
+                    }
+                    if root.start-error != "": Rectangle {
+                        height: error-text.preferred-height + Theme.base;
+                        background: #4a2224;
+                        error-text := Text {
+                            x: Theme.base * 0.7;
+                            width: parent.width - Theme.base * 1.4;
+                            text: root.start-error;
+                            color: Theme.text;
+                            wrap: word-wrap;
+                        }
+                    }
+                    HorizontalLayout {
+                        Rectangle {
+                            term := TerminalArea {
+                                frame: root.frame;
+                                scroll-offset: root.scroll-offset;
+                                scroll-history: root.scroll-history;
+                                scroll-screen: root.scroll-screen;
+                                key(text, control, alt, shift, meta) => {
+                                    return root.key(text, control, alt, shift, meta);
+                                }
+                                pointer(kind, button, x, y, control, alt, shift) => {
+                                    root.pointer(kind, button, x, y, control, alt, shift);
+                                }
+                                scrolled(dy, x, y, control, shift) => {
+                                    root.scrolled(dy, x, y, control, shift);
+                                }
+                                geometry(w, h) => { root.geometry(w, h); }
+                                focus-changed(focused) => { root.focus-changed(focused); }
+                            }
+                            if !root.has-session: Rectangle {
+                                background: Theme.terminal-background;
+                                Muted {
+                                    width: min(parent.width - 40px, Theme.base * 34);
+                                    horizontal-alignment: center;
+                                    text: root.sessions.length == 0 ? @tr("Create a session with + New. Each session is a terminal running Claude Code in the workspace folder.") : @tr("Select a session in the tree. It starts (or resumes) when selected.");
+                                }
+                            }
+                        }
+                        if root.has-session && root.side-visible: Rectangle {
+                            width: 5px;
+                            background: splitter.has-hover || splitter.pressed || splitter-focus.has-focus ? Theme.accent : Theme.border;
+                            splitter := TouchArea {
+                                mouse-cursor: col-resize;
+                                property <length> start-width;
+                                pointer-event(event) => {
+                                    if event.kind == PointerEventKind.down {
+                                        self.start-width = root.side-width;
+                                    }
+                                    if event.kind == PointerEventKind.up {
+                                        root.side-resized(root.side-width);
+                                    }
+                                }
+                                moved => {
+                                    root.side-width = max(220px, min(root.width * 0.6, self.start-width - (self.mouse-x - self.pressed-x)));
+                                }
+                            }
+                            splitter-focus := FocusScope {
+                                key-pressed(event) => {
+                                    if event.text == Key.LeftArrow {
+                                        root.side-width = min(root.width * 0.6, root.side-width + 20px);
+                                        root.side-resized(root.side-width);
+                                        return accept;
+                                    }
+                                    if event.text == Key.RightArrow {
+                                        root.side-width = max(220px, root.side-width - 20px);
+                                        root.side-resized(root.side-width);
+                                        return accept;
+                                    }
+                                    return reject;
+                                }
+                            }
+                        }
+                        if root.has-session && root.side-visible: Rectangle {
+                            width: root.side-width;
+                            background: Theme.surface-alt;
+                            VerticalLayout {
+                                HorizontalLayout {
+                                    height: Theme.base * 2.4;
+                                    padding-left: Theme.base * 0.4;
+                                    spacing: Theme.base * 0.3;
+                                    ToolButton {
+                                        y: (parent.height - self.height) / 2;
+                                        text: @tr("Changes");
+                                        active: root.side-tab == 0;
+                                        clicked => {
+                                            root.side-tab = 0;
+                                            root.side-tab-changed(0);
+                                        }
+                                    }
+                                    ToolButton {
+                                        y: (parent.height - self.height) / 2;
+                                        text: @tr("Commits");
+                                        active: root.side-tab == 1;
+                                        clicked => {
+                                            root.side-tab = 1;
+                                            root.side-tab-changed(1);
+                                        }
+                                    }
+                                    Rectangle { }
+                                }
+                                if root.side-tab == 0: VerticalLayout {
+                                    ChangeList {
+                                        vertical-stretch: 1;
+                                        rows: root.side-rows;
+                                        empty-text: @tr("This session has not edited any file yet. Edits made through the shell appear in the Git overview.");
+                                        file-selected(repo, file) => { root.side-file-selected(repo, file); }
+                                    }
+                                    if root.side-diff-title != "": DiffView {
+                                        vertical-stretch: 1.3;
+                                        title: root.side-diff-title;
+                                        subtitle: root.side-diff-subtitle;
+                                        rows: root.side-diff-rows;
+                                        note: root.side-diff-note;
+                                    }
+                                }
+                                if root.side-tab == 1: VerticalLayout {
+                                    padding: Theme.base * 0.4;
+                                    spacing: Theme.base * 0.4;
+                                    ComboBox {
+                                        model: root.commit-repos;
+                                        current-index <=> root.commit-repo-index;
+                                        selected => { root.commit-repo-selected(self.current-index); }
+                                    }
+                                    CommitList {
+                                        rows: root.commits;
+                                        empty-text: root.commits-empty;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.page == "git": GitPage {
+        x: main.absolute-position.x - root.absolute-position.x;
+        y: main.absolute-position.y - root.absolute-position.y;
+        width: main.width;
+        height: main.height;
+        rows: root.git-rows;
+        filter-options: root.git-filter-options;
+        filter-index <=> root.git-filter-index;
+        only-changed <=> root.git-only-changed;
+        summary: root.git-summary;
+        busy: root.git-busy;
+        empty-text: root.git-empty;
+        diff-title: root.diff-title;
+        diff-subtitle: root.diff-subtitle;
+        diff-rows: root.diff-rows;
+        diff-note: root.diff-note;
+        refresh => { root.git-refresh(); }
+        filter-changed(index) => { root.git-filter-changed(index); }
+        only-changed-toggled(value) => { root.git-only-changed-toggled(value); }
+        file-selected(repo, file) => { root.git-file-selected(repo, file); }
+    }
+
+    if root.message != "": Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: parent.height - self.height - Theme.base * 1.5;
+        width: min(parent.width - 40px, Theme.base * 44);
+        height: toast.preferred-height + Theme.base * 1.2;
+        background: #3a2a22;
+        border-radius: Theme.radius;
+        border-width: 1px;
+        border-color: Theme.warning;
+        toast := HorizontalLayout {
+            padding: Theme.base * 0.6;
+            spacing: Theme.base * 0.6;
+            Text {
+                text: root.message;
+                color: Theme.text;
+                wrap: word-wrap;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+            ToolButton {
+                text: "✕";
+                clicked => { root.message = ""; }
+            }
+        }
+    }
+
+    if root.confirm-key != "": ConfirmDialog {
+        title: @tr("Remove session");
+        message: root.confirm-message;
+        confirm-text: @tr("Remove");
+        dismissed => { root.confirm-key = ""; }
+        confirmed => {
+            root.confirm-remove(root.confirm-key);
+            root.confirm-key = "";
+        }
+    }
+
+    if root.hidden-visible: HiddenDialog {
+        items: root.hidden-items;
+        error: root.hidden-error;
+        query <=> root.hidden-query;
+        search(text) => { root.hidden-search(text); }
+        restore(id) => { root.restore-session(id); }
+        dismissed => { root.hidden-visible = false; }
+    }
+
+    if root.settings-visible: SettingsDialog {
+        data <=> root.settings;
+        version: root.version;
+        update-status: root.update-status;
+        update-available: root.update-available;
+        save(data) => { root.save-settings(data); }
+        check-updates => { root.check-updates(); }
+        install-update => { root.install-update(); }
+        dismissed => { root.settings-visible = false; }
+    }
+}

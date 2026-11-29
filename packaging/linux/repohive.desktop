@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=RepoHive
+GenericName=Claude Code workbench
+Comment=Claude Code sessions over workspaces with many git repositories
+Comment[cs]=Sessions Claude Code nad workspace s mnoha git repozitáři
+Exec=repohive %f
+Icon=repohive
+Terminal=false
+Categories=Development;
+Keywords=claude;agent;git;terminal;repository;
+StartupWMClass=repohive

@@ -1,0 +1,189 @@
+// Texts that depend on codes coming from Rust; kept here so that every
+// user-visible string goes through @tr().
+export global Texts {
+    public pure function default-session-name() -> string {
+        return @tr("New session");
+    }
+
+    public pure function remove-question(name: string) -> string {
+        return @tr("Session \"{}\" is running. Removing it ends its terminal; the conversation stays on disk and can be returned from Hidden sessions.", name);
+    }
+
+    public pure function root-repo() -> string {
+        return @tr("(workspace root)");
+    }
+
+    public pure function all-changes() -> string {
+        return @tr("All changes");
+    }
+
+    public pure function only-session(name: string) -> string {
+        return @tr("Only session: {}", name);
+    }
+
+    public pure function overview-summary(repos: int, changed: int, ms: int) -> string {
+        return @tr("{} repositories, {} with changes, read in {} ms", repos, changed, ms);
+    }
+
+    public pure function overview-empty(only-changed: bool, filtered: bool) -> string {
+        if filtered {
+            return @tr("No change belongs to this session.");
+        }
+        if only-changed {
+            return @tr("No repository has changes. Turn off \"Only repositories with changes\" to see all of them.");
+        }
+        return @tr("No git repository found in the workspace. The scan looks for folders with .git down to the depth set in Settings.");
+    }
+
+    public pure function commits-empty(code: string, detail: string) -> string {
+        if code == "no-head" {
+            return @tr("The repository has no commits yet.");
+        }
+        if code == "loading" {
+            return @tr("Loading…");
+        }
+        if code == "error" {
+            return @tr("The history could not be read: {}", detail);
+        }
+        return @tr("Choose a repository.");
+    }
+
+    public pure function status(code: string, exit-code: int) -> string {
+        if code == "not-started" {
+            return @tr("Not started");
+        }
+        if code == "idle" {
+            return @tr("Ready");
+        }
+        if code == "needs-input" {
+            return @tr("Waiting for you");
+        }
+        if code == "working" {
+            return @tr("Working");
+        }
+        if code == "done" {
+            return @tr("Finished in background");
+        }
+        if code == "exited" {
+            return @tr("Ended (code {})", exit-code);
+        }
+        return code;
+    }
+
+    public pure function change(code: string) -> string {
+        if code == "modified" {
+            return @tr("modified");
+        }
+        if code == "added" {
+            return @tr("added");
+        }
+        if code == "deleted" {
+            return @tr("deleted");
+        }
+        if code == "renamed" {
+            return @tr("renamed");
+        }
+        if code == "untracked" {
+            return @tr("untracked");
+        }
+        if code == "conflict" {
+            return @tr("conflict");
+        }
+        if code == "ignored" {
+            return @tr("ignored, changed recently");
+        }
+        return code;
+    }
+
+    public pure function repo-kind(code: string) -> string {
+        if code == "submodule" {
+            return @tr("submodule");
+        }
+        if code == "worktree" {
+            return @tr("worktree");
+        }
+        return @tr("repository");
+    }
+
+    // Messages for errors reported by Rust: what happened and what to do.
+    public pure function error(code: string, detail: string) -> string {
+        if code == "start-failed" {
+            return @tr("The session could not start: {}. Check the session command in Settings.", detail);
+        }
+        if code == "transcript-missing" {
+            return @tr("The conversation is no longer on disk. It may have been deleted outside the app.");
+        }
+        if code == "scan-failed" {
+            return @tr("The workspace folder could not be read: {}. Check that it still exists.", detail);
+        }
+        if code == "hidden-failed" {
+            return @tr("The list of conversations could not be read: {}.", detail);
+        }
+        if code == "save-failed" {
+            return @tr("The app data could not be saved: {}. Check free space and permissions of the config folder.", detail);
+        }
+        if code == "open-failed" {
+            return @tr("The folder could not be opened: {}.", detail);
+        }
+        if code == "repo-unknown" {
+            return @tr("The repository is not part of the workspace any more. Refresh the overview.");
+        }
+        if code == "git-failed" {
+            return @tr("Git reported an error: {}", detail);
+        }
+        if code == "clipboard" {
+            return @tr("The clipboard is not available: {}", detail);
+        }
+        if code == "workspace-open" {
+            return @tr("The workspace is open. Close its window first.");
+        }
+        return detail;
+    }
+
+    public pure function update-status(code: string, detail: string) -> string {
+        if code == "checking" {
+            return @tr("Checking…");
+        }
+        if code == "current" {
+            return @tr("You have the newest version ({}).", detail);
+        }
+        if code == "available" {
+            return @tr("Version {} is available.", detail);
+        }
+        if code == "no-asset" {
+            return @tr("Version {} is available, but without a package for this platform.", detail);
+        }
+        if code == "downloading" {
+            return @tr("Downloading version {}…", detail);
+        }
+        if code == "installing" {
+            return @tr("The app closes; a separate window finishes the installation and starts it again.");
+        }
+        if code == "installing-windows" {
+            return @tr("Starting the installer; confirm it in Windows. The app closes.");
+        }
+        if code == "error" {
+            return @tr("Update failed: {}", detail);
+        }
+        return "";
+    }
+
+    public pure function diff-note(code: string, detail: string) -> string {
+        if code == "binary" {
+            return @tr("Binary file; no text diff to show.");
+        }
+        if code == "too-large" {
+            return @tr("The file is too large to show ({}).", detail);
+        }
+        if code == "truncated" {
+            return @tr("The diff is too large; only its beginning is shown.");
+        }
+        if code == "directory" {
+            return @tr("A folder; its files are listed separately.");
+        }
+        if code == "empty" {
+            return @tr("No differences against HEAD.");
+        }
+        return "";
+    }
+}

@@ -1,0 +1,457 @@
+//! The application: configuration, the home window and the open workspaces.
+//! All state lives on the UI thread; background threads hand their results
+//! over with `slint::invoke_from_event_loop`.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use domain::session::Status;
+use domain::workspace::{COLORS, color_of, folder_name, initials, workspace_id};
+use infrastructure::claude::{self, HookEvent, HookServer, StatusReport, TranscriptIndex};
+use infrastructure::paths::AppPaths;
+use infrastructure::store::{self, Config, KnownWorkspace, SessionStore};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+
+use crate::workspace::Workspace;
+use crate::{HomeWindow, Texts, WorkspaceCard, util};
+
+thread_local! {
+    static APP: RefCell<Option<Rc<App>>> = const { RefCell::new(None) };
+}
+
+/// Runs a closure with the application on the UI thread; callable from any
+/// thread.
+pub fn post(action: impl FnOnce(&Rc<App>) + Send + 'static) {
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(app) = APP.with(|app| app.borrow().clone()) {
+            action(&app);
+        }
+    });
+}
+
+pub struct App {
+    pub paths: AppPaths,
+    pub config: RefCell<Config>,
+    pub hooks: HookServer,
+    pub transcripts: Arc<TranscriptIndex>,
+    pub claude_config: PathBuf,
+    home: RefCell<Option<HomeWindow>>,
+    pub workspaces: RefCell<HashMap<String, Rc<Workspace>>>,
+    clipboard: RefCell<Option<arboard::Clipboard>>,
+    timers: RefCell<Vec<slint::Timer>>,
+    pub updates: crate::updates_ui::UpdateState,
+}
+
+impl App {
+    pub fn start(
+        paths: AppPaths,
+        config: Config,
+        warning: Option<String>,
+    ) -> anyhow::Result<Rc<Self>> {
+        let hooks = HookServer::start(
+            Arc::new(|event: HookEvent| post(move |app| app.on_hook(event))),
+            Arc::new(|report: StatusReport| post(move |app| app.on_status(report))),
+        )?;
+        let app = Rc::new(Self {
+            paths,
+            config: RefCell::new(config),
+            hooks,
+            transcripts: Arc::new(TranscriptIndex::new()),
+            claude_config: claude::config_dir(),
+            home: RefCell::new(None),
+            workspaces: RefCell::new(HashMap::new()),
+            clipboard: RefCell::new(None),
+            timers: RefCell::new(Vec::new()),
+            updates: Default::default(),
+        });
+        APP.with(|slot| *slot.borrow_mut() = Some(app.clone()));
+
+        let frame_timer = slint::Timer::default();
+        frame_timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(16),
+            || {
+                if let Some(app) = APP.with(|app| app.borrow().clone()) {
+                    let workspaces: Vec<Rc<Workspace>> =
+                        app.workspaces.borrow().values().cloned().collect();
+                    for workspace in workspaces {
+                        workspace.tick();
+                    }
+                }
+            },
+        );
+        let slow_timer = slint::Timer::default();
+        slow_timer.start(slint::TimerMode::Repeated, Duration::from_secs(1), || {
+            if let Some(app) = APP.with(|app| app.borrow().clone()) {
+                let workspaces: Vec<Rc<Workspace>> =
+                    app.workspaces.borrow().values().cloned().collect();
+                for workspace in workspaces {
+                    workspace.slow_tick();
+                }
+            }
+        });
+        app.timers.borrow_mut().extend([frame_timer, slow_timer]);
+        crate::updates_ui::start(&app);
+
+        if let Some(warning) = warning {
+            app.show_home();
+            if let Some(home) = app.home.borrow().as_ref() {
+                home.set_message(warning.into());
+            }
+        }
+        Ok(app)
+    }
+
+    pub fn shutdown(&self) {
+        let workspaces: Vec<Rc<Workspace>> = self
+            .workspaces
+            .borrow_mut()
+            .drain()
+            .map(|(_, ws)| ws)
+            .collect();
+        for workspace in workspaces {
+            workspace.kill_all();
+        }
+        self.hooks.close();
+        APP.with(|slot| slot.borrow_mut().take());
+    }
+
+    pub fn config(&self) -> Config {
+        self.config.borrow().clone()
+    }
+
+    /// Saves the configuration; failures are shown in every open window.
+    pub fn save_config(&self) {
+        let config = self.config();
+        if let Err(error) = store::save_config(&self.paths.config_file(), &config) {
+            let detail = error.to_string();
+            for workspace in self.workspaces.borrow().values() {
+                workspace.show_error("save-failed", &detail);
+            }
+        }
+    }
+
+    /// Selects the language of the user interface. Slint knows the bundled
+    /// translations only once a window exists, so this runs after windows
+    /// are created too.
+    pub fn apply_language(&self) {
+        let language = self.config.borrow().language.clone();
+        let chosen = if language.is_empty() {
+            util::system_language()
+        } else {
+            language
+        };
+        let _ = slint::select_bundled_translation(if chosen == "cs" { "cs" } else { "" });
+    }
+
+    pub fn font_base(&self) -> f32 {
+        self.config.borrow().font_size as f32
+    }
+
+    pub fn with_clipboard<T>(
+        &self,
+        action: impl FnOnce(&mut arboard::Clipboard) -> T,
+    ) -> Result<T, String> {
+        let mut slot = self.clipboard.borrow_mut();
+        if slot.is_none() {
+            *slot = Some(arboard::Clipboard::new().map_err(|error| error.to_string())?);
+        }
+        Ok(action(slot.as_mut().expect("clipboard")))
+    }
+
+    /// Opens a workspace in its own window, or brings its window forward.
+    pub fn open_workspace(self: &Rc<Self>, path: &Path) -> Result<(), String> {
+        let resolved =
+            std::fs::canonicalize(path).map_err(|error| format!("{}: {error}", path.display()))?;
+        if !resolved.is_dir() {
+            return Err(format!("{}: not a folder", resolved.display()));
+        }
+        let path_text = resolved.to_string_lossy().into_owned();
+        let id = workspace_id(&path_text);
+        if let Some(existing) = self.workspaces.borrow().get(&id).cloned() {
+            existing.bring_forward();
+            self.hide_home();
+            return Ok(());
+        }
+        {
+            let mut config = self.config.borrow_mut();
+            let now = chrono::Utc::now().timestamp_millis();
+            match config
+                .workspaces
+                .iter_mut()
+                .find(|known| known.path == path_text)
+            {
+                Some(known) => known.last_opened_ms = now,
+                None => config.workspaces.push(KnownWorkspace {
+                    path: path_text.clone(),
+                    color: None,
+                    last_opened_ms: now,
+                }),
+            }
+        }
+        self.save_config();
+        let workspace =
+            Workspace::open(self, id.clone(), resolved).map_err(|error| error.to_string())?;
+        self.apply_language();
+        workspace.refresh_sessions();
+        crate::updates_ui::show_state(self, workspace.window());
+        self.workspaces.borrow_mut().insert(id, workspace.clone());
+        workspace.show();
+        self.hide_home();
+        self.refresh_home();
+        Ok(())
+    }
+
+    /// Called when a workspace window closed.
+    pub fn workspace_closed(&self, id: &str) {
+        let removed = self.workspaces.borrow_mut().remove(id);
+        if let Some(workspace) = removed {
+            workspace.kill_all();
+        }
+        self.refresh_home();
+    }
+
+    pub fn show_home(self: &Rc<Self>) {
+        if self.home.borrow().is_none() {
+            match HomeWindow::new() {
+                Ok(home) => {
+                    self.wire_home(&home);
+                    *self.home.borrow_mut() = Some(home);
+                    self.apply_language();
+                }
+                Err(error) => {
+                    tracing::error!("home window: {error}");
+                    return;
+                }
+            }
+        }
+        self.refresh_home();
+        if let Some(home) = self.home.borrow().as_ref() {
+            let _ = home.show();
+            util::bring_forward(home.window());
+        }
+    }
+
+    fn hide_home(&self) {
+        if let Some(home) = self.home.borrow().as_ref() {
+            let _ = home.hide();
+        }
+    }
+
+    fn wire_home(self: &Rc<Self>, home: &HomeWindow) {
+        let weak_app = Rc::downgrade(self);
+        home.set_colors(ModelRc::new(VecModel::from(
+            COLORS
+                .iter()
+                .map(|color| util::parse_color(color))
+                .collect::<Vec<_>>(),
+        )));
+        home.on_choose_folder({
+            let weak_app = weak_app.clone();
+            move || {
+                let Some(app) = weak_app.upgrade() else {
+                    return;
+                };
+                let dialog = rfd::FileDialog::new().set_title("RepoHive");
+                if let Some(folder) = dialog.pick_folder()
+                    && let Err(error) = app.open_workspace(&folder)
+                {
+                    app.home_error("open-failed", &error);
+                }
+            }
+        });
+        home.on_open_workspace({
+            let weak_app = weak_app.clone();
+            move |id| {
+                let Some(app) = weak_app.upgrade() else {
+                    return;
+                };
+                let path = app
+                    .config
+                    .borrow()
+                    .workspaces
+                    .iter()
+                    .find(|known| workspace_id(&known.path) == id.as_str())
+                    .map(|known| PathBuf::from(&known.path));
+                if let Some(path) = path
+                    && let Err(error) = app.open_workspace(&path)
+                {
+                    app.home_error("open-failed", &error);
+                }
+            }
+        });
+        home.on_forget_workspace({
+            let weak_app = weak_app.clone();
+            move |id| {
+                let Some(app) = weak_app.upgrade() else {
+                    return;
+                };
+                if app.workspaces.borrow().contains_key(id.as_str()) {
+                    app.home_error("workspace-open", "");
+                    return;
+                }
+                app.config
+                    .borrow_mut()
+                    .workspaces
+                    .retain(|known| workspace_id(&known.path) != id.as_str());
+                app.save_config();
+                app.refresh_home();
+            }
+        });
+        home.on_set_color({
+            let weak_app = weak_app.clone();
+            move |id, index| {
+                let Some(app) = weak_app.upgrade() else {
+                    return;
+                };
+                let Some(color) = COLORS.get(index as usize) else {
+                    return;
+                };
+                for known in app.config.borrow_mut().workspaces.iter_mut() {
+                    if workspace_id(&known.path) == id.as_str() {
+                        known.color = Some(color.to_string());
+                    }
+                }
+                app.save_config();
+                app.refresh_home();
+                if let Some(workspace) = app.workspaces.borrow().get(id.as_str()) {
+                    workspace.apply_appearance();
+                }
+            }
+        });
+        home.window().on_close_requested({
+            let weak_app = weak_app.clone();
+            move || {
+                if let Some(app) = weak_app.upgrade() {
+                    app.home.borrow_mut().take();
+                }
+                slint::CloseRequestResponse::HideWindow
+            }
+        });
+    }
+
+    fn home_error(&self, code: &str, detail: &str) {
+        if let Some(home) = self.home.borrow().as_ref() {
+            let text = home
+                .global::<Texts>()
+                .invoke_error(code.into(), detail.into());
+            home.set_message(text);
+        }
+    }
+
+    pub fn refresh_home(&self) {
+        let home = self.home.borrow();
+        let Some(home) = home.as_ref() else { return };
+        home.set_font_base(self.font_base());
+        let config = self.config();
+        let mut known = config.workspaces.clone();
+        known.sort_by_key(|known| std::cmp::Reverse(known.last_opened_ms));
+        let workspaces = self.workspaces.borrow();
+        let cards: Vec<WorkspaceCard> = known
+            .iter()
+            .map(|known| {
+                let id = workspace_id(&known.path);
+                let name = folder_name(&known.path);
+                let mut card = WorkspaceCard {
+                    id: id.clone().into(),
+                    name: name.clone().into(),
+                    path: known.path.clone().into(),
+                    tint: util::parse_color(color_of(&known.path, known.color.as_deref())),
+                    initials: initials(&name).into(),
+                    last_opened: util::format_time_ms(known.last_opened_ms).into(),
+                    ..Default::default()
+                };
+                if let Some(workspace) = workspaces.get(&id) {
+                    card.open = true;
+                    for status in workspace.statuses() {
+                        card.session_count += 1;
+                        match status {
+                            Status::Working => card.working += 1,
+                            Status::NeedsInput => card.waiting += 1,
+                            Status::DoneInBackground => card.done += 1,
+                            _ => {}
+                        }
+                    }
+                } else {
+                    card.missing = !Path::new(&known.path).is_dir();
+                    card.session_count = SessionStore::open(&self.paths.workspace_dir(&id))
+                        .tree()
+                        .len() as i32;
+                }
+                card
+            })
+            .collect();
+        home.set_workspaces(ModelRc::new(VecModel::from(cards)));
+    }
+
+    /// A workspace whose tree holds a session key.
+    pub fn workspace_of(&self, key: &str) -> Option<Rc<Workspace>> {
+        self.workspaces
+            .borrow()
+            .values()
+            .find(|workspace| workspace.has_session(key))
+            .cloned()
+    }
+
+    fn on_hook(&self, event: HookEvent) {
+        if let Some(workspace) = self.workspace_of(&event.key) {
+            workspace.on_hook(event);
+            self.refresh_home();
+        }
+    }
+
+    fn on_status(&self, report: StatusReport) {
+        if let Some(workspace) = self.workspace_of(&report.key) {
+            workspace.on_status(report);
+        }
+    }
+
+    /// Applies changed settings to every window.
+    pub fn settings_changed(self: &Rc<Self>) {
+        self.apply_language();
+        let workspaces: Vec<Rc<Workspace>> = self.workspaces.borrow().values().cloned().collect();
+        for workspace in workspaces {
+            workspace.apply_appearance();
+            workspace.request_refresh();
+        }
+        self.refresh_home();
+        crate::updates_ui::settings_changed(self);
+    }
+
+    /// The color of a workspace path.
+    pub fn color_of(&self, path: &str) -> slint::Color {
+        let config = self.config.borrow();
+        util::parse_color(color_of(
+            path,
+            config.known(path).and_then(|known| known.color.as_deref()),
+        ))
+    }
+
+    pub fn root_label(window: &crate::WorkspaceWindow) -> SharedString {
+        window.global::<Texts>().invoke_root_repo()
+    }
+}
+
+/// Sets a model, keeping the same model object to avoid resetting scroll
+/// positions where the length did not change.
+pub fn set_vec_model<T: Clone + 'static>(
+    current: ModelRc<T>,
+    rows: Vec<T>,
+    set: impl FnOnce(ModelRc<T>),
+) {
+    if let Some(model) = current.as_any().downcast_ref::<VecModel<T>>() {
+        if model.row_count() == rows.len() {
+            for (index, row) in rows.into_iter().enumerate() {
+                model.set_row_data(index, row);
+            }
+        } else {
+            model.set_vec(rows);
+        }
+        return;
+    }
+    set(ModelRc::new(VecModel::from(rows)));
+}

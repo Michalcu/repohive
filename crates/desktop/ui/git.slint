@@ -1,0 +1,373 @@
+import { ListView, ComboBox, Switch, Button } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Texts } from "texts.slint";
+import { GitRow, DiffRow, CommitRow } from "types.slint";
+import { Muted, ToolButton } from "widgets.slint";
+
+component Tag inherits Rectangle {
+    in property <string> text;
+    in property <color> tint: Theme.text-muted;
+    height: Theme.base * 1.3;
+    width: label.preferred-width + Theme.base * 0.8;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: root.tint.with-alpha(0.5);
+    label := Text {
+        text: root.text;
+        color: root.tint;
+        font-size: Theme.base * 0.75;
+    }
+}
+
+export global GitColors {
+    public pure function change(status: string) -> color {
+    if status == "added" || status == "untracked" {
+        return Theme.success;
+    }
+    if status == "deleted" || status == "conflict" {
+        return Theme.danger;
+    }
+    if status == "renamed" {
+        return Theme.accent;
+    }
+    if status == "ignored" {
+        return Theme.neutral;
+    }
+    return Theme.warning;
+    }
+}
+
+// Rows of repositories and changed files.
+export component ChangeList inherits Rectangle {
+    in property <[GitRow]> rows;
+    in property <string> empty-text;
+    callback file-selected(repo: int, file: int);
+
+    if root.rows.length == 0: Muted {
+        x: Theme.base;
+        y: Theme.base;
+        width: parent.width - 2 * Theme.base;
+        text: root.empty-text;
+    }
+    ListView {
+        for row in root.rows: Rectangle {
+            height: row.row-kind == "group" ? Theme.base * 2.2 : row.row-kind == "repo" ? Theme.base * 2.4 : Theme.base * 1.9;
+            background: row.selected ? Theme.selection : file-touch.has-hover && row.row-kind == "file" ? Theme.surface-hover : transparent;
+
+            if row.row-kind == "group": Text {
+                x: Theme.base * 0.6;
+                y: parent.height - self.height - 2px;
+                text: row.text;
+                color: Theme.text-muted;
+                font-size: Theme.font-size-small;
+                font-weight: 700;
+            }
+            if row.row-kind == "repo": HorizontalLayout {
+                padding-left: Theme.base * 0.6;
+                padding-right: Theme.base * 0.6;
+                spacing: Theme.base * 0.5;
+                Text {
+                    text: row.text;
+                    color: Theme.text;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 0;
+                }
+                if row.repo-kind != "repo": Tag {
+                    y: (parent.height - self.height) / 2;
+                    text: Texts.repo-kind(row.repo-kind);
+                }
+                Text {
+                    text: (row.detached ? "@ " : "⎇ ") + row.branch;
+                    color: row.detached ? Theme.warning : Theme.accent;
+                    vertical-alignment: center;
+                    font-size: Theme.font-size-small;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                if row.has-upstream && (row.ahead > 0 || row.behind > 0): Text {
+                    text: (row.ahead > 0 ? "↑" + row.ahead + " " : "") + (row.behind > 0 ? "↓" + row.behind : "");
+                    color: Theme.text-muted;
+                    vertical-alignment: center;
+                    font-size: Theme.font-size-small;
+                }
+                Text {
+                    text: row.error != "" ? row.error : row.change-count == 0 ? @tr("clean") : @tr("{n} change" | "{n} changes" % row.change-count);
+                    color: row.error != "" ? Theme.danger : Theme.text-muted;
+                    vertical-alignment: center;
+                    font-size: Theme.font-size-small;
+                    overflow: elide;
+                }
+            }
+            if row.row-kind == "file": HorizontalLayout {
+                padding-left: Theme.base * 1.4;
+                padding-right: Theme.base * 0.6;
+                spacing: Theme.base * 0.5;
+                Text {
+                    text: row.letter;
+                    width: Theme.base;
+                    color: GitColors.change(row.status);
+                    font-family: Theme.mono-font;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    accessible-label: Texts.change(row.status);
+                }
+                Text {
+                    text: row.text;
+                    color: row.status == "ignored" ? Theme.text-muted : Theme.text;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                if row.submodule: Tag {
+                    y: (parent.height - self.height) / 2;
+                    text: @tr("submodule");
+                }
+                if row.sessions != "": Text {
+                    text: row.guessed ? @tr("likely {}", row.sessions) : row.sessions;
+                    color: row.guessed ? Theme.text-muted : Theme.accent;
+                    font-italic: row.guessed;
+                    font-size: Theme.font-size-small;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    max-width: Theme.base * 14;
+                }
+            }
+            file-touch := TouchArea {
+                enabled: row.row-kind == "file";
+                clicked => { root.file-selected(row.repo, row.file); }
+            }
+        }
+    }
+}
+
+export component DiffView inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <[DiffRow]> rows;
+    in property <string> note;
+    background: Theme.terminal-background;
+
+    VerticalLayout {
+        if root.title != "": Rectangle {
+            height: Theme.base * 2.2;
+            background: Theme.surface-alt;
+            HorizontalLayout {
+                padding-left: Theme.base * 0.6;
+                padding-right: Theme.base * 0.6;
+                spacing: Theme.base * 0.6;
+                Text {
+                    text: root.title;
+                    color: Theme.text;
+                    font-family: Theme.mono-font;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: Texts.change(root.subtitle);
+                    color: Theme.text-muted;
+                    font-size: Theme.font-size-small;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        if root.note != "": HorizontalLayout {
+            padding: Theme.base * 0.5;
+            Muted {
+                text: root.note;
+            }
+        }
+        if root.title == "": Muted {
+            text: @tr("Select a changed file to see its diff against HEAD.");
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+        ListView {
+            for line in root.rows: Rectangle {
+                height: Theme.base * 1.45;
+                background: line.kind == "added" ? #1f3d2a : line.kind == "removed" ? #4a2224 : line.kind == "hunk" ? #23304a : transparent;
+                HorizontalLayout {
+                    spacing: Theme.base * 0.5;
+                    padding-left: Theme.base * 0.3;
+                    Text {
+                        text: line.old;
+                        width: Theme.base * 2.6;
+                        color: Theme.neutral;
+                        font-family: Theme.mono-font;
+                        font-size: Theme.font-size-small;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: line.new;
+                        width: Theme.base * 2.6;
+                        color: Theme.neutral;
+                        font-family: Theme.mono-font;
+                        font-size: Theme.font-size-small;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: line.text;
+                        color: line.kind == "meta" ? Theme.text-muted : line.kind == "hunk" ? Theme.accent : Theme.text;
+                        font-family: Theme.mono-font;
+                        font-size: Theme.font-size-small;
+                        vertical-alignment: center;
+                        overflow: clip;
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component CommitList inherits Rectangle {
+    in property <[CommitRow]> rows;
+    in property <string> empty-text;
+    property <length> lane: Theme.base * 0.85;
+    // Rust draws rows in a viewbox of 10 x 27 units per lane, the same aspect
+    // as here, so lines join between rows.
+    property <length> row-height: root.lane * 2.7;
+
+    if root.rows.length == 0: Muted {
+        x: Theme.base;
+        y: Theme.base;
+        width: parent.width - 2 * Theme.base;
+        text: root.empty-text;
+    }
+    ListView {
+        for commit in root.rows: Rectangle {
+            height: root.row-height;
+            HorizontalLayout {
+                padding-left: Theme.base * 0.4;
+                padding-right: Theme.base * 0.6;
+                spacing: Theme.base * 0.4;
+                Rectangle {
+                    width: max(commit.graph-lanes, 1) * root.lane;
+                    for segment in commit.segments: Path {
+                        width: parent.width;
+                        height: parent.height;
+                        viewbox-width: max(commit.graph-lanes, 1) * 10;
+                        viewbox-height: 27;
+                        commands: segment.commands;
+                        stroke: segment.tint;
+                        stroke-width: 1.6px;
+                    }
+                    Rectangle {
+                        x: commit.node-column * root.lane + (root.lane - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        width: Theme.base * 0.6;
+                        height: self.width;
+                        border-radius: self.width / 2;
+                        background: commit.place == "local" ? Theme.warning : commit.place == "remote" ? Theme.surface : Theme.text-muted;
+                        border-width: commit.place == "remote" ? 1.5px : 0px;
+                        border-color: Theme.accent;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    HorizontalLayout {
+                        spacing: Theme.base * 0.4;
+                        if commit.place != "shared": Text {
+                            text: commit.place == "local" ? @tr("to push") : @tr("only on server");
+                            color: commit.place == "local" ? Theme.warning : Theme.accent;
+                            font-size: Theme.base * 0.72;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: commit.subject;
+                            color: Theme.text;
+                            font-size: Theme.font-size-small;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                    Text {
+                        text: commit.short + "  " + commit.author + "  " + commit.date + (commit.refs != "" ? "  (" + commit.refs + ")" : "");
+                        color: Theme.text-muted;
+                        font-size: Theme.base * 0.72;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component GitPage inherits Rectangle {
+    in property <[GitRow]> rows;
+    in property <[string]> filter-options;
+    in-out property <int> filter-index;
+    in-out property <bool> only-changed: true;
+    in property <string> summary;
+    in property <bool> busy;
+    in property <string> diff-title;
+    in property <string> diff-subtitle;
+    in property <[DiffRow]> diff-rows;
+    in property <string> diff-note;
+    in property <string> empty-text;
+    callback refresh();
+    callback filter-changed(index: int);
+    callback only-changed-toggled(value: bool);
+    callback file-selected(repo: int, file: int);
+
+    background: Theme.background;
+    VerticalLayout {
+        padding: Theme.base * 0.6;
+        spacing: Theme.base * 0.5;
+        HorizontalLayout {
+            spacing: Theme.base * 0.8;
+            height: Theme.base * 2.4;
+            Text {
+                text: @tr("Git overview");
+                color: Theme.text;
+                font-size: Theme.base * 1.15;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+            Button {
+                text: root.busy ? @tr("Refreshing…") : @tr("Refresh");
+                enabled: !root.busy;
+                clicked => { root.refresh(); }
+            }
+            Switch {
+                text: @tr("Only repositories with changes");
+                checked <=> root.only-changed;
+                toggled => { root.only-changed-toggled(self.checked); }
+            }
+            ComboBox {
+                model: root.filter-options;
+                current-index <=> root.filter-index;
+                selected => { root.filter-changed(self.current-index); }
+                min-width: Theme.base * 14;
+            }
+            Muted {
+                text: root.summary;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                wrap: no-wrap;
+                overflow: elide;
+            }
+        }
+        Muted {
+            text: @tr("A file belongs to a session when the session edited it with its edit tools. Changes made through the shell are assigned by time and marked \"likely\". When two sessions edit the same file, the diff is shared.");
+        }
+        HorizontalLayout {
+            spacing: Theme.base * 0.5;
+            ChangeList {
+                width: parent.width * 0.45;
+                rows: root.rows;
+                empty-text: root.empty-text;
+                file-selected(repo, file) => { root.file-selected(repo, file); }
+            }
+            DiffView {
+                title: root.diff-title;
+                subtitle: root.diff-subtitle;
+                rows: root.diff-rows;
+                note: root.diff-note;
+            }
+        }
+    }
+}

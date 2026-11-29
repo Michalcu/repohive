@@ -1,0 +1,1667 @@
+//! One open workspace: its window, session tree, terminals and git overview.
+
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::rc::{Rc, Weak};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
+
+use domain::git::ChangeStatus;
+use domain::git::graph::{Anchor, GraphRow};
+use domain::session::{DEFAULT_NAME, Session, SessionInfo, Status, short_id, truncate};
+use domain::workspace::{folder_name, initials};
+use domain::workspans::WorkLog;
+use infrastructure::claude::{self, HookEvent, StatusReport};
+use infrastructure::git::{self, CommitLog, CommitPlace, DiffNote, DiffResult};
+use infrastructure::paths::{AppPaths, write_atomic};
+use infrastructure::pty::StartSpec;
+use infrastructure::store::SessionStore;
+use infrastructure::terminal::{Terminal, TerminalListener};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+
+use crate::app::{App, post, set_vec_model};
+use crate::overview::{self, Overview, OverviewRequest, RowFilter};
+use crate::terminal::input::{Modifiers, MouseButton, MouseKind};
+use crate::terminal::{Request, TerminalView};
+use crate::{
+    CommitRow, DiffRow, GraphSegment, HiddenItem, SessionHeader, SessionItem, SettingsData, Texts,
+    WorkspaceWindow, util,
+};
+
+/// Claude Code may write the title shortly after it finishes a turn.
+const LATE_TITLE_DELAY: Duration = Duration::from_secs(3);
+/// The git overview refreshes this often while it is visible.
+const AUTO_REFRESH: Duration = Duration::from_secs(10);
+/// Edits reported by hooks refresh the overview after this pause.
+const EDIT_REFRESH_DELAY: Duration = Duration::from_millis(1500);
+
+const LANE_COLORS: [&str; 8] = [
+    "#4c8dff", "#3fb86b", "#e0a63a", "#c678dd", "#3cbcc4", "#e5534b", "#b8d45a", "#f08ab4",
+];
+
+/// Collects terminal events from reader threads.
+struct Listener {
+    workspace_id: String,
+    outputs: Arc<Mutex<HashSet<String>>>,
+}
+
+impl TerminalListener for Listener {
+    fn output(&self, key: &str) {
+        self.outputs
+            .lock()
+            .expect("outputs poisoned")
+            .insert(key.to_owned());
+    }
+
+    fn exited(&self, key: &str, exit_code: i32) {
+        let (id, key) = (self.workspace_id.clone(), key.to_owned());
+        post(move |app| {
+            if let Some(workspace) = app.workspaces.borrow().get(&id).cloned() {
+                workspace.on_exit(&key, exit_code);
+            }
+        });
+    }
+
+    fn clipboard_store(&self, _key: &str, text: String) {
+        post(move |app| {
+            let _ = app.with_clipboard(|clipboard| clipboard.set_text(text));
+        });
+    }
+}
+
+#[derive(Default)]
+struct GitState {
+    overview: Option<Arc<Overview>>,
+    busy: bool,
+    /// Another refresh was asked for while one ran.
+    again: bool,
+    last_refresh: Option<Instant>,
+    refresh_at: Option<Instant>,
+    /// Filter of the git page: index into the session tree + 1; 0 = all.
+    filter: usize,
+    only_changed: bool,
+    selected: Option<(usize, usize)>,
+    side_selected: Option<(usize, usize)>,
+    commit_repo: Option<PathBuf>,
+    commit_repos: Vec<PathBuf>,
+}
+
+pub struct Workspace {
+    app: Weak<App>,
+    pub id: String,
+    path: PathBuf,
+    path_text: String,
+    data_dir: PathBuf,
+    project_dir: PathBuf,
+    sessions: SessionStore,
+    window: WorkspaceWindow,
+    view: RefCell<TerminalView>,
+    terminals: RefCell<HashMap<String, Arc<Terminal>>>,
+    status: RefCell<HashMap<String, Status>>,
+    info: RefCell<HashMap<String, SessionInfo>>,
+    work_log: RefCell<WorkLog>,
+    active: RefCell<Option<String>>,
+    outputs: Arc<Mutex<HashSet<String>>>,
+    git: RefCell<GitState>,
+    start_error: RefCell<Option<(String, String)>>,
+    hidden_all: RefCell<Vec<HiddenItem>>,
+    closed: Cell<bool>,
+    timers: RefCell<Vec<slint::Timer>>,
+}
+
+impl Workspace {
+    pub fn open(app: &Rc<App>, id: String, path: PathBuf) -> anyhow::Result<Rc<Self>> {
+        let path_text = path.to_string_lossy().into_owned();
+        let data_dir = app.paths.workspace_dir(&id);
+        let config = app.config();
+        let window = WorkspaceWindow::new()?;
+        let workspace = Rc::new(Self {
+            app: Rc::downgrade(app),
+            project_dir: claude::project_dir(&app.claude_config, &path),
+            sessions: SessionStore::open(&data_dir),
+            view: RefCell::new(TerminalView::new(
+                &config.terminal_font,
+                config.terminal_font_size as f32,
+            )),
+            terminals: RefCell::new(HashMap::new()),
+            status: RefCell::new(HashMap::new()),
+            info: RefCell::new(HashMap::new()),
+            work_log: RefCell::new(WorkLog::default()),
+            active: RefCell::new(None),
+            outputs: Arc::new(Mutex::new(HashSet::new())),
+            git: RefCell::new(GitState {
+                only_changed: true,
+                ..Default::default()
+            }),
+            start_error: RefCell::new(None),
+            hidden_all: RefCell::new(Vec::new()),
+            closed: Cell::new(false),
+            timers: RefCell::new(Vec::new()),
+            id,
+            path,
+            path_text,
+            data_dir,
+            window,
+        });
+        workspace.wire();
+        workspace.apply_appearance();
+        workspace.refresh_sessions();
+        workspace.request_refresh();
+        Ok(workspace)
+    }
+
+    fn app(&self) -> Option<Rc<App>> {
+        self.app.upgrade()
+    }
+
+    pub fn window(&self) -> &WorkspaceWindow {
+        &self.window
+    }
+
+    pub fn show(&self) {
+        let _ = self.window.show();
+        util::bring_forward(self.window.window());
+        self.window.invoke_focus_tree();
+    }
+
+    pub fn bring_forward(&self) {
+        let _ = self.window.show();
+        util::bring_forward(self.window.window());
+    }
+
+    pub fn has_session(&self, key: &str) -> bool {
+        self.sessions.find(key).is_some()
+    }
+
+    pub fn statuses(&self) -> Vec<Status> {
+        let status = self.status.borrow();
+        self.sessions
+            .tree()
+            .iter()
+            .map(|item| status.get(&item.key).copied().unwrap_or_default())
+            .collect()
+    }
+
+    pub fn kill_all(&self) {
+        self.closed.set(true);
+        for terminal in self.terminals.borrow().values() {
+            terminal.kill();
+        }
+        self.timers.borrow_mut().clear();
+    }
+
+    pub fn show_error(&self, code: &str, detail: &str) {
+        let text = self
+            .window
+            .global::<Texts>()
+            .invoke_error(code.into(), detail.into());
+        self.window.set_message(text);
+    }
+
+    pub fn apply_appearance(&self) {
+        let Some(app) = self.app() else { return };
+        let config = app.config();
+        let name = folder_name(&self.path_text);
+        self.window.set_workspace_name(name.clone().into());
+        self.window
+            .set_workspace_path(self.path_text.clone().into());
+        self.window.set_initials(initials(&name).into());
+        self.window.set_tint(app.color_of(&self.path_text));
+        self.window.set_font_base(config.font_size as f32);
+        self.window
+            .global::<crate::Theme>()
+            .set_mono_font(util::mono_font().into());
+        self.window.set_side_width(config.side_panel_width);
+        let mut view = self.view.borrow_mut();
+        view.set_font(&config.terminal_font, config.terminal_font_size as f32);
+        view.scroll_speed = config.scroll_speed;
+    }
+
+    fn display_name(&self, item: &Session) -> SharedString {
+        if item.name == DEFAULT_NAME {
+            self.window.global::<Texts>().invoke_default_session_name()
+        } else {
+            item.name.clone().into()
+        }
+    }
+
+    fn names(&self) -> HashMap<String, String> {
+        self.sessions
+            .tree()
+            .iter()
+            .map(|item| (item.key.clone(), self.display_name(item).to_string()))
+            .collect()
+    }
+
+    /// Updates the tree, the header and the filters.
+    pub fn refresh_sessions(&self) {
+        let tree = self.sessions.tree();
+        let active = self.active.borrow().clone();
+        let status = self.status.borrow();
+        let items: Vec<SessionItem> = tree
+            .iter()
+            .map(|item| {
+                let state = status.get(&item.key).copied().unwrap_or_default();
+                SessionItem {
+                    key: item.key.clone().into(),
+                    name: self.display_name(item),
+                    status: state.code().into(),
+                    exit_code: exit_code(state),
+                    active: active.as_deref() == Some(item.key.as_str()),
+                }
+            })
+            .collect();
+        let active_index = tree
+            .iter()
+            .position(|item| active.as_deref() == Some(item.key.as_str()))
+            .map(|index| index as i32)
+            .unwrap_or(-1);
+        set_vec_model(self.window.get_sessions(), items, |model| {
+            self.window.set_sessions(model)
+        });
+        self.window.set_active_index(active_index);
+
+        let header = active
+            .as_ref()
+            .and_then(|key| tree.iter().find(|item| &item.key == key));
+        self.window.set_has_session(header.is_some());
+        if let Some(item) = header {
+            let state = status.get(&item.key).copied().unwrap_or_default();
+            let info = self
+                .info
+                .borrow()
+                .get(&item.key)
+                .cloned()
+                .unwrap_or_default();
+            self.window.set_header(SessionHeader {
+                key: item.key.clone().into(),
+                name: self.display_name(item),
+                status: state.code().into(),
+                exit_code: exit_code(state),
+                model: info.model.clone().into(),
+                effort: info.effort.clone().into(),
+                context_known: info.context_known,
+                context_percent: info.context_percent as f32,
+                cost: if info.cost_usd > 0.0 {
+                    format!("${:.2}", info.cost_usd).into()
+                } else {
+                    SharedString::new()
+                },
+            });
+        }
+        let error = self.start_error.borrow().clone();
+        let error_text = match error {
+            Some((key, detail)) if active.as_deref() == Some(key.as_str()) => self
+                .window
+                .global::<Texts>()
+                .invoke_error("start-failed".into(), detail.into()),
+            _ => SharedString::new(),
+        };
+        self.window.set_start_error(error_text);
+        drop(status);
+
+        let texts = self.window.global::<Texts>();
+        let mut options: Vec<SharedString> = vec![texts.invoke_all_changes()];
+        options.extend(
+            tree.iter()
+                .map(|item| texts.invoke_only_session(self.display_name(item))),
+        );
+        self.window
+            .set_git_filter_options(ModelRc::new(VecModel::from(options)));
+        let filter = self.git.borrow().filter.min(tree.len());
+        self.window.set_git_filter_index(filter as i32);
+        if let Some(app) = self.app() {
+            app.refresh_home();
+        }
+    }
+
+    fn wire(self: &Rc<Self>) {
+        let window = &self.window;
+        let weak = Rc::downgrade(self);
+        macro_rules! with {
+            ($weak:expr, |$ws:ident| $body:expr) => {{
+                let weak = $weak.clone();
+                move || {
+                    if let Some($ws) = weak.upgrade() {
+                        $body
+                    }
+                }
+            }};
+        }
+
+        window.on_new_session(with!(weak, |ws| ws.new_session()));
+        window.on_select_session({
+            let weak = weak.clone();
+            move |key, focus_terminal| {
+                if let Some(ws) = weak.upgrade() {
+                    ws.select(&key, focus_terminal);
+                }
+            }
+        });
+        window.on_rename_session({
+            let weak = weak.clone();
+            move |key, name| {
+                if let Some(ws) = weak.upgrade() {
+                    if let Err(error) = ws.sessions.rename(&key, &name) {
+                        ws.show_error("save-failed", &error.to_string());
+                    }
+                    ws.refresh_sessions();
+                    ws.rebuild_rows();
+                }
+            }
+        });
+        window.on_remove_session({
+            let weak = weak.clone();
+            move |key| {
+                if let Some(ws) = weak.upgrade() {
+                    ws.ask_remove(&key);
+                }
+            }
+        });
+        window.on_confirm_remove({
+            let weak = weak.clone();
+            move |key| {
+                if let Some(ws) = weak.upgrade() {
+                    ws.remove(&key);
+                }
+            }
+        });
+        window.on_move_session({
+            let weak = weak.clone();
+            move |key, delta| {
+                if let Some(ws) = weak.upgrade() {
+                    ws.move_session(&key, delta);
+                }
+            }
+        });
+        window.on_reorder_sessions({
+            let weak = weak.clone();
+            move |from, to| {
+                if let Some(ws) = weak.upgrade() {
+                    ws.reorder(from as usize, to as usize);
+                }
+            }
+        });
+        window.on_start_session(with!(weak, |ws| {
+            if let Some(key) = ws.active.borrow().clone() {
+                ws.start(&key);
+            }
+        }));
+        window.on_show_page({
+            let weak = weak.clone();
+            move |page| {
+                if let Some(ws) = weak.upgrade() {
+                    ws.show_page(&page);
+                }
+            }
+        });
+
+        window.on_key({
+            let weak = weak.clone();
+            move |text, control, alt, shift, meta| {
+                let Some(ws) = weak.upgrade() else {
+                    return false;
+                };
+                if control && shift && (text.eq_ignore_ascii_case("g") || text.as_str() == "\u{7}")
+                {
+                    ws.open_git_for_active();
+                    return true;
+                }
+                if control && shift && !alt {
+                    let up = text.as_str() == char::from(slint::platform::Key::UpArrow).to_string();
+                    let down =
+                        text.as_str() == char::from(slint::platform::Key::DownArrow).to_string();
+                    if up || down {
+                        ws.select_neighbour(if up { -1 } else { 1 });
+                        return true;
+                    }
+                }
+                let (handled, request) = ws.view.borrow_mut().key(
+                    &text,
+                    Modifiers {
+                        control,
+                        alt,
+                        shift,
+                        meta,
+                    },
+                );
+                ws.handle_request(request);
+                handled
+            }
+        });
+        window.on_pointer({
+            let weak = weak.clone();
+            move |kind, button, x, y, control, alt, shift| {
+                let Some(ws) = weak.upgrade() else { return };
+                let kind = match kind {
+                    0 => MouseKind::Press,
+                    1 => MouseKind::Release,
+                    _ => MouseKind::Motion,
+                };
+                let button = match button {
+                    0 => Some(MouseButton::Left),
+                    1 => Some(MouseButton::Middle),
+                    2 => Some(MouseButton::Right),
+                    _ => None,
+                };
+                let modifiers = Modifiers {
+                    control,
+                    alt,
+                    shift,
+                    meta: false,
+                };
+                let request = ws.view.borrow_mut().pointer(kind, button, x, y, modifiers);
+                ws.handle_request(request);
+            }
+        });
+        window.on_scrolled({
+            let weak = weak.clone();
+            move |dy, x, y, control, shift| {
+                if let Some(ws) = weak.upgrade() {
+                    let modifiers = Modifiers {
+                        control,
+                        shift,
+                        ..Default::default()
+                    };
+                    ws.view.borrow_mut().scroll(dy, x, y, modifiers);
+                }
+            }
+        });
+        window.on_geometry({
+            let weak = weak.clone();
+            move |width, height| {
+                if let Some(ws) = weak.upgrade() {
+                    let scale = ws.window.window().scale_factor();
+                    // A collapsed area must not shrink running programs.
+                    if width >= 40.0 && height >= 20.0 {
+                        ws.view.borrow_mut().set_geometry(width, height, scale);
+                    }
+                }
+            }
+        });
+        window.on_focus_changed({
+            let weak = weak.clone();
+            move |focused| {
+                if let Some(ws) = weak.upgrade() {
+                    ws.view.borrow_mut().set_focused(focused);
+                }
+            }
+        });
+
+        window.on_side_tab_changed({
+            let weak = weak.clone();
+            move |tab| {
+                if let Some(ws) = weak.upgrade()
+                    && tab == 1
+                {
+                    ws.load_commits();
+                }
+            }
+        });
+        window.on_side_file_selected({
+            let weak = weak.clone();
+            move |repo, file| {
+                if let Some(ws) = weak.upgrade() {
+                    ws.git.borrow_mut().side_selected = Some((repo as usize, file as usize));
+                    ws.rebuild_rows();
+                    ws.load_diff(repo as usize, file as usize, true);
+                }
+            }
+        });
+        window.on_commit_repo_selected({
+            let weak = weak.clone();
+            move |index| {
+                if let Some(ws) = weak.upgrade() {
+                    let path = ws.git.borrow().commit_repos.get(index as usize).cloned();
+                    ws.git.borrow_mut().commit_repo = path;
+                    ws.load_commits();
+                }
+            }
+        });
+        window.on_side_resized({
+            let weak = weak.clone();
+            move |width| {
+                if let Some(ws) = weak.upgrade()
+                    && let Some(app) = ws.app()
+                {
+                    app.config.borrow_mut().side_panel_width = width;
+                    app.save_config();
+                }
+            }
+        });
+
+        window.on_git_refresh(with!(weak, |ws| ws.refresh_overview()));
+        window.on_git_filter_changed({
+            let weak = weak.clone();
+            move |index| {
+                if let Some(ws) = weak.upgrade() {
+                    ws.git.borrow_mut().filter = index.max(0) as usize;
+                    ws.rebuild_rows();
+                }
+            }
+        });
+        window.on_git_only_changed_toggled({
+            let weak = weak.clone();
+            move |value| {
+                if let Some(ws) = weak.upgrade() {
+                    ws.git.borrow_mut().only_changed = value;
+                    ws.rebuild_rows();
+                }
+            }
+        });
+        window.on_git_file_selected({
+            let weak = weak.clone();
+            move |repo, file| {
+                if let Some(ws) = weak.upgrade() {
+                    ws.git.borrow_mut().selected = Some((repo as usize, file as usize));
+                    ws.rebuild_rows();
+                    ws.load_diff(repo as usize, file as usize, false);
+                }
+            }
+        });
+
+        window.on_open_hidden(with!(weak, |ws| ws.open_hidden()));
+        window.on_hidden_search({
+            let weak = weak.clone();
+            move |text| {
+                if let Some(ws) = weak.upgrade() {
+                    ws.filter_hidden(&text);
+                }
+            }
+        });
+        window.on_restore_session({
+            let weak = weak.clone();
+            move |id| {
+                if let Some(ws) = weak.upgrade() {
+                    ws.restore(&id);
+                }
+            }
+        });
+        window.on_open_settings(with!(weak, |ws| ws.open_settings()));
+        window.on_save_settings({
+            let weak = weak.clone();
+            move |data| {
+                if let Some(ws) = weak.upgrade() {
+                    ws.save_settings(data);
+                }
+            }
+        });
+        window.on_check_updates({
+            let weak = weak.clone();
+            move || {
+                if let Some(ws) = weak.upgrade()
+                    && let Some(app) = ws.app()
+                {
+                    // The address in the form, even before it is saved.
+                    let url = ws.window.get_settings().update_server.to_string();
+                    crate::updates_ui::check_now(&app, url);
+                }
+            }
+        });
+        window.on_install_update(with!(weak, |ws| {
+            if let Some(app) = ws.app() {
+                crate::updates_ui::install(&app);
+            }
+        }));
+        window.on_open_home(with!(weak, |ws| {
+            if let Some(app) = ws.app() {
+                app.show_home();
+            }
+        }));
+
+        window.window().on_close_requested({
+            let weak = weak.clone();
+            move || {
+                if let Some(ws) = weak.upgrade() {
+                    let id = ws.id.clone();
+                    ws.kill_all();
+                    if let Some(app) = ws.app() {
+                        app.workspace_closed(&id);
+                    }
+                }
+                slint::CloseRequestResponse::HideWindow
+            }
+        });
+    }
+
+    fn handle_request(&self, request: Request) {
+        let Some(app) = self.app() else { return };
+        match request {
+            Request::None => {}
+            Request::Copy(text) => {
+                if let Err(error) = app.with_clipboard(|clipboard| clipboard.set_text(text)) {
+                    self.show_error("clipboard", &error);
+                }
+            }
+            Request::Paste => match app.with_clipboard(|clipboard| clipboard.get_text()) {
+                Ok(Ok(text)) => self.view.borrow_mut().paste(&text),
+                Ok(Err(_)) => {}
+                Err(error) => self.show_error("clipboard", &error),
+            },
+            Request::OpenUrl(url) => {
+                let _ = open::that_detached(url);
+            }
+        }
+    }
+
+    /// Renders the active terminal when it printed something.
+    pub fn tick(&self) {
+        if self.closed.get() {
+            return;
+        }
+        let printed: HashSet<String> =
+            std::mem::take(&mut *self.outputs.lock().expect("outputs poisoned"));
+        let mut view = self.view.borrow_mut();
+        if let Some(active) = self.active.borrow().as_ref()
+            && printed.contains(active)
+        {
+            view.mark_dirty();
+        }
+        if let Some(image) = view.render() {
+            self.window.set_frame(image);
+            let (offset, history, screen) = view.scroll_state().unwrap_or((0, 0, 0));
+            self.window.set_scroll_offset(offset as i32);
+            self.window.set_scroll_history(history as i32);
+            self.window.set_scroll_screen(screen as i32);
+        }
+    }
+
+    /// Periodic work: scheduled refreshes and the automatic refresh of a
+    /// visible overview while the window has focus.
+    pub fn slow_tick(&self) {
+        if self.closed.get() {
+            return;
+        }
+        let now = Instant::now();
+        let (due, last) = {
+            let git = self.git.borrow();
+            (git.refresh_at.is_some_and(|at| at <= now), git.last_refresh)
+        };
+        let visible = self.window.get_page() == "git"
+            || (self.window.get_has_session() && self.window.get_side_visible());
+        let stale = last.is_none_or(|last| now.duration_since(last) >= AUTO_REFRESH);
+        if due
+            || (visible
+                && stale
+                && util::window_has_focus(self.window.window())
+                && self.window.window().is_visible())
+        {
+            self.git.borrow_mut().refresh_at = None;
+            self.refresh_overview();
+        }
+    }
+
+    /// Asks for a refresh soon (after edits).
+    pub fn request_refresh(&self) {
+        let at = Instant::now() + EDIT_REFRESH_DELAY;
+        let mut git = self.git.borrow_mut();
+        if git.refresh_at.is_none_or(|current| current > at) {
+            git.refresh_at = Some(at);
+        }
+    }
+
+    fn new_session(&self) {
+        let id = uuid::Uuid::new_v4().to_string();
+        let session = Session {
+            key: id.clone(),
+            claude_id: id.clone(),
+            name: DEFAULT_NAME.to_owned(),
+            renamed: false,
+        };
+        if let Err(error) = self.sessions.add(session) {
+            self.show_error("save-failed", &error.to_string());
+            return;
+        }
+        self.select(&id, true);
+    }
+
+    /// Selects the previous or next session and keeps typing in the terminal.
+    fn select_neighbour(&self, delta: i32) {
+        let tree = self.sessions.tree();
+        let current = self.active.borrow().clone();
+        let index = current
+            .and_then(|key| tree.iter().position(|item| item.key == key))
+            .map(|index| index as i32 + delta)
+            .unwrap_or(0)
+            .clamp(0, tree.len() as i32 - 1);
+        if let Some(item) = tree.get(index as usize) {
+            self.select(&item.key, true);
+        }
+    }
+
+    /// Shows a session; a session that never ran starts now.
+    fn select(&self, key: &str, focus_terminal: bool) {
+        if self.sessions.find(key).is_none() {
+            return;
+        }
+        *self.active.borrow_mut() = Some(key.to_owned());
+        let state = self.status.borrow().get(key).copied().unwrap_or_default();
+        if state == Status::DoneInBackground {
+            self.status
+                .borrow_mut()
+                .insert(key.to_owned(), Status::Idle);
+        }
+        let terminal = self.terminals.borrow().get(key).cloned();
+        self.view.borrow_mut().attach(terminal);
+        if state == Status::NotStarted {
+            self.start(key);
+        }
+        self.window.set_page("sessions".into());
+        {
+            let mut git = self.git.borrow_mut();
+            git.side_selected = None;
+            git.commit_repo = None;
+        }
+        self.clear_side_diff();
+        self.refresh_sessions();
+        self.rebuild_rows();
+        if self.window.get_side_tab() == 1 {
+            self.load_commits();
+        }
+        if focus_terminal {
+            self.window.invoke_focus_terminal();
+        }
+    }
+
+    /// Starts the terminal of a session: resumed when its transcript exists,
+    /// created with the app's ID otherwise.
+    fn start(&self, key: &str) {
+        let Some(app) = self.app() else { return };
+        let Some(item) = self.sessions.find(key) else {
+            return;
+        };
+        if self
+            .status
+            .borrow()
+            .get(key)
+            .copied()
+            .unwrap_or_default()
+            .is_running()
+        {
+            return;
+        }
+        let config = app.config();
+        let settings_path = AppPaths::session_settings(&self.data_dir, key);
+        let status_command = util::status_line_command(&app.hooks.status_url(key));
+        let settings =
+            claude::session_settings(&app.hooks.hook_url(key), status_command.as_deref());
+        let written = serde_json::to_vec_pretty(&settings)
+            .map_err(std::io::Error::other)
+            .and_then(|bytes| write_atomic(&settings_path, &bytes));
+        if let Err(error) = written {
+            self.fail_start(key, error.to_string());
+            return;
+        }
+        let mut args = if claude::transcript_exists(&self.project_dir, &item.claude_id) {
+            vec!["--resume".to_owned(), item.claude_id.clone()]
+        } else {
+            vec!["--session-id".to_owned(), item.claude_id.clone()]
+        };
+        args.push("--settings".to_owned());
+        args.push(settings_path.to_string_lossy().into_owned());
+        args.extend(config.extra_args.iter().map(|arg| arg.trim().to_owned()));
+        let size = self.view.borrow().grid_size();
+        let spec = StartSpec {
+            command: config.command.clone(),
+            args,
+            // Claude Code multiplies wheel steps by this; the terminal view
+            // repeats the steps instead, so the speed can change at any time.
+            env: vec![("CLAUDE_CODE_SCROLL_SPEED".to_owned(), "1".to_owned())],
+            dir: self.path.clone(),
+            cols: size.cols,
+            rows: size.rows,
+        };
+        let listener = Arc::new(Listener {
+            workspace_id: self.id.clone(),
+            outputs: self.outputs.clone(),
+        });
+        match Terminal::spawn(key, &spec, listener) {
+            Ok(terminal) => {
+                let terminal = Arc::new(terminal);
+                self.terminals
+                    .borrow_mut()
+                    .insert(key.to_owned(), terminal.clone());
+                self.status
+                    .borrow_mut()
+                    .insert(key.to_owned(), Status::Idle);
+                self.start_error.borrow_mut().take();
+                if self.active.borrow().as_deref() == Some(key) {
+                    self.view.borrow_mut().attach(Some(terminal));
+                }
+            }
+            Err(error) => self.fail_start(key, format!("{error:#}")),
+        }
+        self.refresh_sessions();
+    }
+
+    fn fail_start(&self, key: &str, detail: String) {
+        *self.start_error.borrow_mut() = Some((key.to_owned(), detail));
+        self.status
+            .borrow_mut()
+            .insert(key.to_owned(), Status::Exited(-1));
+        self.refresh_sessions();
+    }
+
+    fn on_exit(&self, key: &str, exit_code: i32) {
+        self.status
+            .borrow_mut()
+            .insert(key.to_owned(), Status::Exited(exit_code));
+        self.work_log
+            .borrow_mut()
+            .record(key, false, SystemTime::now());
+        self.view.borrow_mut().mark_dirty();
+        self.refresh_sessions();
+    }
+
+    fn ask_remove(&self, key: &str) {
+        let running = self
+            .status
+            .borrow()
+            .get(key)
+            .copied()
+            .unwrap_or_default()
+            .is_running();
+        if !running {
+            self.remove(key);
+            return;
+        }
+        let Some(item) = self.sessions.find(key) else {
+            return;
+        };
+        let message = self
+            .window
+            .global::<Texts>()
+            .invoke_remove_question(self.display_name(&item));
+        self.window.set_confirm_message(message);
+        self.window.set_confirm_key(key.into());
+    }
+
+    /// Ends the terminal and hides the session; the conversation stays.
+    fn remove(&self, key: &str) {
+        if let Some(terminal) = self.terminals.borrow_mut().remove(key) {
+            terminal.kill();
+        }
+        let _ = std::fs::remove_file(AppPaths::session_settings(&self.data_dir, key));
+        self.status.borrow_mut().remove(key);
+        self.info.borrow_mut().remove(key);
+        if let Err(error) = self.sessions.remove(key) {
+            self.show_error("save-failed", &error.to_string());
+        }
+        if self.active.borrow().as_deref() == Some(key) {
+            *self.active.borrow_mut() = None;
+            self.view.borrow_mut().attach(None);
+        }
+        self.git.borrow_mut().filter = 0;
+        self.refresh_sessions();
+        self.rebuild_rows();
+        self.window.invoke_focus_tree();
+    }
+
+    fn move_session(&self, key: &str, delta: i32) {
+        let mut keys: Vec<String> = self
+            .sessions
+            .tree()
+            .into_iter()
+            .map(|item| item.key)
+            .collect();
+        let Some(index) = keys.iter().position(|item| item == key) else {
+            return;
+        };
+        let target = (index as i32 + delta).clamp(0, keys.len() as i32 - 1) as usize;
+        let moved = keys.remove(index);
+        keys.insert(target, moved);
+        self.save_order(&keys);
+    }
+
+    fn reorder(&self, from: usize, to: usize) {
+        let mut keys: Vec<String> = self
+            .sessions
+            .tree()
+            .into_iter()
+            .map(|item| item.key)
+            .collect();
+        if from >= keys.len() || to >= keys.len() {
+            return;
+        }
+        let moved = keys.remove(from);
+        keys.insert(to, moved);
+        self.save_order(&keys);
+    }
+
+    fn save_order(&self, keys: &[String]) {
+        if let Err(error) = self.sessions.reorder(keys) {
+            self.show_error("save-failed", &error.to_string());
+        }
+        self.git.borrow_mut().filter = 0;
+        self.refresh_sessions();
+        self.rebuild_rows();
+    }
+
+    fn show_page(&self, page: &str) {
+        self.window.set_page(page.into());
+        if page == "git" {
+            self.refresh_overview();
+        } else {
+            self.window.invoke_focus_terminal();
+        }
+    }
+
+    fn open_git_for_active(&self) {
+        let active = self.active.borrow().clone();
+        let index = active
+            .and_then(|key| self.sessions.tree().iter().position(|item| item.key == key))
+            .map(|index| index + 1)
+            .unwrap_or(0);
+        self.git.borrow_mut().filter = index;
+        self.window.set_git_filter_index(index as i32);
+        self.show_page("git");
+        self.rebuild_rows();
+    }
+
+    pub fn on_hook(&self, event: HookEvent) {
+        let key = event.key.clone();
+        let current = self.status.borrow().get(&key).copied().unwrap_or_default();
+        if matches!(current, Status::Exited(_) | Status::NotStarted) {
+            return;
+        }
+        let now = SystemTime::now();
+        let next = match event.event_name.as_str() {
+            "UserPromptSubmit" | "PreToolUse" | "PostToolUse" => Some(Status::Working),
+            "Stop" => Some(self.at_rest(&key, current)),
+            "Notification" => match event.notification_type.as_str() {
+                "idle_prompt" => Some(self.at_rest(&key, current)),
+                "permission_prompt" | "elicitation_dialog" | "agent_needs_input" => {
+                    Some(Status::NeedsInput)
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some(next) = next
+            && next != current
+        {
+            self.status.borrow_mut().insert(key.clone(), next);
+            self.work_log
+                .borrow_mut()
+                .record(&key, next == Status::Working, now);
+        }
+        if event.event_name == "PostToolUse" && claude::is_edit_tool(&event.tool_name) {
+            self.request_refresh();
+        }
+        self.follow_claude_session(&event);
+        self.follow_title(&key);
+        if event.event_name == "Stop" {
+            self.request_refresh();
+            let weak = self.app.clone();
+            let (id, key) = (self.id.clone(), key.clone());
+            let timer = slint::Timer::default();
+            timer.start(slint::TimerMode::SingleShot, LATE_TITLE_DELAY, move || {
+                if let Some(app) = weak.upgrade()
+                    && let Some(ws) = app.workspaces.borrow().get(&id).cloned()
+                {
+                    ws.follow_title(&key);
+                }
+            });
+            let mut timers = self.timers.borrow_mut();
+            timers.retain(|timer| timer.running());
+            timers.push(timer);
+        }
+        self.refresh_sessions();
+    }
+
+    /// Idle, or "finished in background" when the user looks elsewhere.
+    fn at_rest(&self, key: &str, current: Status) -> Status {
+        let looking = self.active.borrow().as_deref() == Some(key)
+            && self.window.get_page() == "sessions"
+            && util::window_has_focus(self.window.window());
+        match current {
+            Status::Working if !looking => Status::DoneInBackground,
+            Status::DoneInBackground => Status::DoneInBackground,
+            _ => Status::Idle,
+        }
+    }
+
+    /// Keeps the tree item on its conversation when Claude Code switches to
+    /// a new session ID (/clear, fork).
+    fn follow_claude_session(&self, event: &HookEvent) {
+        if event.session_id.is_empty() || !event.agent_id.is_empty() {
+            return;
+        }
+        if let Some(item) = self.sessions.find(&event.key)
+            && item.claude_id != event.session_id
+        {
+            let _ = self.sessions.set_claude_id(&event.key, &event.session_id);
+        }
+    }
+
+    /// Names the item after the title Claude Code gave the conversation,
+    /// unless the user renamed it.
+    fn follow_title(&self, key: &str) {
+        let Some(app) = self.app() else { return };
+        let Some(item) = self.sessions.find(key) else {
+            return;
+        };
+        let title = app.transcripts.title(&self.project_dir, &item.claude_id);
+        if let Ok(true) = self.sessions.set_title(key, &title) {
+            self.refresh_sessions();
+        }
+    }
+
+    pub fn on_status(&self, report: StatusReport) {
+        let info = SessionInfo {
+            model: report.model.display_name.clone(),
+            effort: report.effort.level.clone(),
+            context_known: report.context_window.used_percentage.is_some(),
+            context_percent: report.context_window.used_percentage.unwrap_or(0.0),
+            context_size: report.context_window.context_window_size,
+            cost_usd: report.cost.total_cost_usd,
+        };
+        let changed = self.info.borrow().get(&report.key) != Some(&info);
+        if changed {
+            self.info.borrow_mut().insert(report.key.clone(), info);
+            if self.active.borrow().as_deref() == Some(report.key.as_str()) {
+                self.refresh_sessions();
+            }
+        }
+    }
+
+    // ---- git overview ----
+
+    pub fn refresh_overview(&self) {
+        let Some(app) = self.app() else { return };
+        {
+            let mut git = self.git.borrow_mut();
+            if git.busy {
+                git.again = true;
+                return;
+            }
+            git.busy = true;
+            git.last_refresh = Some(Instant::now());
+        }
+        self.window.set_git_busy(true);
+        let config = app.config();
+        let request = OverviewRequest {
+            root: self.path.clone(),
+            project_dir: self.project_dir.clone(),
+            depth: config.scan_depth,
+            skip_dirs: config.skip_dirs.clone(),
+            show_ignored: config.show_ignored,
+            ignored_excludes: config.ignored_excludes.clone(),
+            sessions: self
+                .sessions
+                .tree()
+                .into_iter()
+                .map(|item| (item.key, item.claude_id))
+                .collect(),
+            work_log: self.work_log.borrow().clone(),
+        };
+        let transcripts = app.transcripts.clone();
+        let id = self.id.clone();
+        std::thread::spawn(move || {
+            let result = overview::compute(request, &transcripts);
+            post(move |app| {
+                if let Some(ws) = app.workspaces.borrow().get(&id).cloned() {
+                    ws.overview_ready(result);
+                }
+            });
+        });
+    }
+
+    fn overview_ready(&self, result: Result<Overview, String>) {
+        let again = {
+            let mut git = self.git.borrow_mut();
+            git.busy = false;
+            std::mem::take(&mut git.again)
+        };
+        self.window.set_git_busy(false);
+        match result {
+            Ok(overview) => {
+                let overview = Arc::new(overview);
+                let texts = self.window.global::<Texts>();
+                self.window.set_git_summary(texts.invoke_overview_summary(
+                    overview.repos.len() as i32,
+                    overview.changed_repos() as i32,
+                    overview.duration.as_millis() as i32,
+                ));
+                self.window
+                    .set_changed_repos(overview.changed_repos() as i32);
+                let previous = self.git.borrow_mut().overview.replace(overview.clone());
+                // Indices point into the old overview; keep a selection only
+                // while it still names the same file.
+                let same = |selection: Option<(usize, usize)>| {
+                    let (repo, file) = selection?;
+                    let old = previous.as_ref()?.repos.get(repo)?;
+                    let new = overview.repos.get(repo)?;
+                    (old.repo.path == new.repo.path
+                        && old.changes.get(file).map(|c| &c.change.path)
+                            == new.changes.get(file).map(|c| &c.change.path))
+                    .then_some((repo, file))
+                };
+                {
+                    let mut git = self.git.borrow_mut();
+                    git.selected = same(git.selected);
+                    git.side_selected = same(git.side_selected);
+                }
+                self.rebuild_rows();
+                self.update_commit_repos();
+            }
+            Err(error) => self.show_error("scan-failed", &error),
+        }
+        if again {
+            self.refresh_overview();
+        }
+    }
+
+    fn rebuild_rows(&self) {
+        let git = self.git.borrow();
+        let Some(overview) = git.overview.clone() else {
+            return;
+        };
+        let names = self.names();
+        let tree = self.sessions.tree();
+        let filter_key = git
+            .filter
+            .checked_sub(1)
+            .and_then(|index| tree.get(index))
+            .map(|item| item.key.clone());
+        let root_label = App::root_label(&self.window);
+        let rows = overview::rows(
+            &overview,
+            &RowFilter {
+                session: filter_key.as_deref(),
+                only_changed: git.only_changed,
+                selected: git.selected,
+                names: &names,
+                root_label: root_label.clone(),
+            },
+        );
+        let texts = self.window.global::<Texts>();
+        self.window
+            .set_git_empty(texts.invoke_overview_empty(git.only_changed, filter_key.is_some()));
+        set_vec_model(self.window.get_git_rows(), rows, |model| {
+            self.window.set_git_rows(model)
+        });
+
+        let active = self.active.borrow().clone();
+        let side_rows = match active.as_deref() {
+            Some(key) => overview::rows(
+                &overview,
+                &RowFilter {
+                    session: Some(key),
+                    only_changed: true,
+                    selected: git.side_selected,
+                    names: &names,
+                    root_label,
+                },
+            ),
+            None => Vec::new(),
+        };
+        set_vec_model(self.window.get_side_rows(), side_rows, |model| {
+            self.window.set_side_rows(model)
+        });
+    }
+
+    fn load_diff(&self, repo_index: usize, file_index: usize, side: bool) {
+        let Some(overview) = self.git.borrow().overview.clone() else {
+            return;
+        };
+        let Some(repo) = overview.repos.get(repo_index) else {
+            return;
+        };
+        let Some(change) = repo.changes.get(file_index) else {
+            return;
+        };
+        let title = if repo.repo.rel.is_empty() {
+            change.change.path.clone()
+        } else {
+            format!("{}/{}", repo.repo.rel, change.change.path)
+        };
+        let status: SharedString = change.change.status.code().into();
+        if side {
+            self.window.set_side_diff_title(title.into());
+            self.window.set_side_diff_subtitle(status);
+        } else {
+            self.window.set_diff_title(title.into());
+            self.window.set_diff_subtitle(status);
+        }
+        let repo_path = repo.repo.path.clone();
+        let file = change.change.clone();
+        let has_head = repo.has_head;
+        let id = self.id.clone();
+        std::thread::spawn(move || {
+            let result = git::diff(&repo_path, &file, has_head);
+            post(move |app| {
+                if let Some(ws) = app.workspaces.borrow().get(&id).cloned() {
+                    ws.diff_ready(result, side, file.status);
+                }
+            });
+        });
+    }
+
+    fn diff_ready(
+        &self,
+        result: Result<DiffResult, git::GitError>,
+        side: bool,
+        status: ChangeStatus,
+    ) {
+        let texts = self.window.global::<Texts>();
+        let (rows, note) = match result {
+            Ok(diff) => {
+                let rows: Vec<DiffRow> = diff
+                    .lines
+                    .iter()
+                    .map(|line| DiffRow {
+                        kind: line.kind.code().into(),
+                        text: line.text.replace('\t', "    ").into(),
+                        old: line
+                            .old_number
+                            .map(|n| n.to_string())
+                            .unwrap_or_default()
+                            .into(),
+                        new: line
+                            .new_number
+                            .map(|n| n.to_string())
+                            .unwrap_or_default()
+                            .into(),
+                    })
+                    .collect();
+                let note = match diff.note {
+                    Some(DiffNote::Binary) => texts.invoke_diff_note("binary".into(), "".into()),
+                    Some(DiffNote::TooLarge(size)) => texts
+                        .invoke_diff_note("too-large".into(), format!("{} kB", size / 1024).into()),
+                    Some(DiffNote::Truncated) => {
+                        texts.invoke_diff_note("truncated".into(), "".into())
+                    }
+                    Some(DiffNote::Directory) => {
+                        texts.invoke_diff_note("directory".into(), "".into())
+                    }
+                    Some(DiffNote::Empty) if status != ChangeStatus::Deleted => {
+                        texts.invoke_diff_note("empty".into(), "".into())
+                    }
+                    _ => SharedString::new(),
+                };
+                (rows, note)
+            }
+            Err(error) => (
+                Vec::new(),
+                texts.invoke_error("git-failed".into(), error.to_string().into()),
+            ),
+        };
+        let model = ModelRc::new(VecModel::from(rows));
+        if side {
+            self.window.set_side_diff_rows(model);
+            self.window.set_side_diff_note(note);
+        } else {
+            self.window.set_diff_rows(model);
+            self.window.set_diff_note(note);
+        }
+    }
+
+    fn clear_side_diff(&self) {
+        self.window.set_side_diff_title(SharedString::new());
+        self.window.set_side_diff_rows(ModelRc::default());
+        self.window.set_side_diff_note(SharedString::new());
+    }
+
+    /// The repositories offered in the commits tab: those the active session
+    /// changed first, then the rest.
+    fn update_commit_repos(&self) {
+        let Some(overview) = self.git.borrow().overview.clone() else {
+            return;
+        };
+        let active = self.active.borrow().clone();
+        let touched = |repo: &overview::RepoView| {
+            active.as_deref().is_some_and(|key| {
+                repo.changes
+                    .iter()
+                    .any(|change| change.sessions.iter().any(|owner| owner == key))
+            })
+        };
+        let mut repos: Vec<&overview::RepoView> = overview.repos.iter().collect();
+        repos.sort_by_key(|repo| {
+            (
+                !touched(repo),
+                repo.changes.is_empty(),
+                repo.repo.rel.clone(),
+            )
+        });
+        let root_label = App::root_label(&self.window);
+        let labels: Vec<SharedString> = repos
+            .iter()
+            .map(|repo| {
+                if repo.repo.rel.is_empty() {
+                    root_label.clone()
+                } else {
+                    repo.repo.rel.clone().into()
+                }
+            })
+            .collect();
+        let paths: Vec<PathBuf> = repos.iter().map(|repo| repo.repo.path.clone()).collect();
+        let selected = {
+            let mut git = self.git.borrow_mut();
+            if git
+                .commit_repo
+                .as_ref()
+                .is_none_or(|path| !paths.contains(path))
+            {
+                git.commit_repo = paths.first().cloned();
+            }
+            git.commit_repos = paths.clone();
+            git.commit_repo.clone()
+        };
+        let index = selected
+            .and_then(|path| paths.iter().position(|item| *item == path))
+            .unwrap_or(0);
+        self.window
+            .set_commit_repos(ModelRc::new(VecModel::from(labels)));
+        self.window.set_commit_repo_index(index as i32);
+        if self.window.get_side_tab() == 1 {
+            self.load_commits();
+        }
+    }
+
+    fn load_commits(&self) {
+        let texts = self.window.global::<Texts>();
+        let Some(overview) = self.git.borrow().overview.clone() else {
+            self.window
+                .set_commits_empty(texts.invoke_commits_empty("loading".into(), "".into()));
+            return;
+        };
+        let Some(path) = self.git.borrow().commit_repo.clone() else {
+            return;
+        };
+        let Some(repo) = overview.repos.iter().find(|repo| repo.repo.path == path) else {
+            return;
+        };
+        if !repo.has_head {
+            self.window.set_commits(ModelRc::default());
+            self.window
+                .set_commits_empty(texts.invoke_commits_empty("no-head".into(), "".into()));
+            return;
+        }
+        self.window.set_commits(ModelRc::default());
+        self.window
+            .set_commits_empty(texts.invoke_commits_empty("loading".into(), "".into()));
+        let has_upstream = repo.has_upstream;
+        let id = self.id.clone();
+        std::thread::spawn(move || {
+            let result = git::log(&path, true, has_upstream);
+            post(move |app| {
+                if let Some(ws) = app.workspaces.borrow().get(&id).cloned() {
+                    ws.commits_ready(result);
+                }
+            });
+        });
+    }
+
+    fn commits_ready(&self, result: Result<CommitLog, git::GitError>) {
+        let texts = self.window.global::<Texts>();
+        match result {
+            Ok(log) => {
+                // One width for all rows keeps the subjects aligned.
+                let lanes = log.graph.iter().map(|row| row.width).max().unwrap_or(1) as i32;
+                let rows: Vec<CommitRow> = log
+                    .commits
+                    .iter()
+                    .zip(log.graph.iter())
+                    .map(|(commit, row)| CommitRow {
+                        short: commit.hash.chars().take(8).collect::<String>().into(),
+                        subject: commit.subject.clone().into(),
+                        author: commit.author.clone().into(),
+                        date: util::format_unix(commit.time).into(),
+                        refs: commit.refs.clone().into(),
+                        place: match commit.place {
+                            CommitPlace::Local => "local",
+                            CommitPlace::Remote => "remote",
+                            CommitPlace::Shared => "shared",
+                        }
+                        .into(),
+                        graph_lanes: lanes,
+                        node_column: row.column as i32,
+                        segments: ModelRc::new(VecModel::from(graph_segments(row))),
+                    })
+                    .collect();
+                self.window.set_commits(ModelRc::new(VecModel::from(rows)));
+                self.window
+                    .set_commits_empty(texts.invoke_commits_empty("".into(), "".into()));
+            }
+            Err(error) => {
+                self.window.set_commits(ModelRc::default());
+                self.window.set_commits_empty(
+                    texts.invoke_commits_empty("error".into(), error.to_string().into()),
+                );
+            }
+        }
+    }
+
+    // ---- hidden sessions ----
+
+    fn open_hidden(&self) {
+        let Some(app) = self.app() else { return };
+        self.window.set_hidden_query(SharedString::new());
+        self.window.set_hidden_error(SharedString::new());
+        self.window.set_hidden_visible(true);
+        let project_dir = self.project_dir.clone();
+        let transcripts = app.transcripts.clone();
+        let id = self.id.clone();
+        std::thread::spawn(move || {
+            let result = transcripts
+                .list(&project_dir)
+                .map_err(|error| error.to_string());
+            post(move |app| {
+                if let Some(ws) = app.workspaces.borrow().get(&id).cloned() {
+                    ws.hidden_ready(result);
+                }
+            });
+        });
+    }
+
+    fn hidden_ready(&self, result: Result<Vec<claude::TranscriptSummary>, String>) {
+        match result {
+            Ok(transcripts) => {
+                let in_tree: HashSet<String> = self
+                    .sessions
+                    .tree()
+                    .into_iter()
+                    .map(|item| item.claude_id)
+                    .collect();
+                let items: Vec<HiddenItem> = transcripts
+                    .into_iter()
+                    .filter(|transcript| !in_tree.contains(&transcript.id))
+                    .map(|transcript| {
+                        let stored = self.sessions.hidden_name(&transcript.id);
+                        let name = match stored {
+                            Some(name) if name != DEFAULT_NAME && !name.is_empty() => name,
+                            _ => transcript.title.clone(),
+                        };
+                        HiddenItem {
+                            id: transcript.id.clone().into(),
+                            short_id: short_id(&transcript.id).into(),
+                            name: name.into(),
+                            first_message: truncate(&transcript.first_message, 200).into(),
+                            modified: util::format_system_time(transcript.modified).into(),
+                        }
+                    })
+                    .collect();
+                *self.hidden_all.borrow_mut() = items;
+                self.filter_hidden(&self.window.get_hidden_query());
+            }
+            Err(error) => {
+                let text = self
+                    .window
+                    .global::<Texts>()
+                    .invoke_error("hidden-failed".into(), error.into());
+                self.window.set_hidden_error(text);
+            }
+        }
+    }
+
+    fn filter_hidden(&self, query: &str) {
+        let query = query.trim().to_lowercase();
+        let items: Vec<HiddenItem> = self
+            .hidden_all
+            .borrow()
+            .iter()
+            .filter(|item| {
+                query.is_empty()
+                    || item.name.to_lowercase().contains(&query)
+                    || item.first_message.to_lowercase().contains(&query)
+            })
+            .cloned()
+            .collect();
+        self.window
+            .set_hidden_items(ModelRc::new(VecModel::from(items)));
+    }
+
+    /// Returns a hidden conversation to the tree and resumes it.
+    fn restore(&self, claude_id: &str) {
+        let Some(app) = self.app() else { return };
+        if !claude::transcript_exists(&self.project_dir, claude_id) {
+            self.show_error("transcript-missing", "");
+            return;
+        }
+        let stored = self
+            .sessions
+            .hidden_name(claude_id)
+            .filter(|name| name != DEFAULT_NAME && !name.is_empty());
+        let title = app.transcripts.title(&self.project_dir, claude_id);
+        let renamed = stored
+            .as_ref()
+            .is_some_and(|name| !title.is_empty() && *name != title);
+        let name = stored.unwrap_or_else(|| {
+            if !title.is_empty() {
+                return title.clone();
+            }
+            let first = app
+                .transcripts
+                .list(&self.project_dir)
+                .ok()
+                .and_then(|list| list.into_iter().find(|item| item.id == claude_id))
+                .map(|item| item.first_message)
+                .unwrap_or_default();
+            if first.is_empty() {
+                format!("Session {}", short_id(claude_id))
+            } else {
+                truncate(&first, 60)
+            }
+        });
+        let key = uuid::Uuid::new_v4().to_string();
+        let session = Session {
+            key: key.clone(),
+            claude_id: claude_id.to_owned(),
+            name,
+            renamed,
+        };
+        if let Err(error) = self.sessions.add(session) {
+            self.show_error("save-failed", &error.to_string());
+            return;
+        }
+        self.window.set_hidden_visible(false);
+        self.select(&key, true);
+    }
+
+    // ---- settings ----
+
+    fn open_settings(&self) {
+        let Some(app) = self.app() else { return };
+        let config = app.config();
+        self.window.set_settings(SettingsData {
+            command: config.command.into(),
+            extra_args: config.extra_args.join("\n").into(),
+            scan_depth: config.scan_depth as i32,
+            skip_dirs: config.skip_dirs.join(", ").into(),
+            show_ignored: config.show_ignored,
+            ignored_excludes: config.ignored_excludes.join(", ").into(),
+            scroll_speed: config.scroll_speed.round() as i32,
+            font_size: config.font_size as i32,
+            terminal_font_size: config.terminal_font_size as i32,
+            terminal_font: config.terminal_font.into(),
+            language: match config.language.as_str() {
+                "en" => 1,
+                "cs" => 2,
+                _ => 0,
+            },
+            update_server: config.update_server.into(),
+        });
+        crate::updates_ui::show_state(&app, &self.window);
+        self.window.set_settings_visible(true);
+    }
+
+    fn save_settings(&self, data: SettingsData) {
+        let Some(app) = self.app() else { return };
+        let split = |text: &str| -> Vec<String> {
+            text.split(',')
+                .map(|part| part.trim().to_owned())
+                .filter(|part| !part.is_empty())
+                .collect()
+        };
+        {
+            let mut config = app.config.borrow_mut();
+            config.command = data.command.to_string();
+            config.extra_args = data
+                .extra_args
+                .lines()
+                .map(|line| line.trim().to_owned())
+                .filter(|line| !line.is_empty())
+                .collect();
+            config.scan_depth = data.scan_depth.max(1) as u32;
+            config.skip_dirs = split(&data.skip_dirs);
+            config.show_ignored = data.show_ignored;
+            config.ignored_excludes = split(&data.ignored_excludes);
+            config.scroll_speed = data.scroll_speed as f32;
+            config.font_size = data.font_size.max(0) as u32;
+            config.terminal_font_size = data.terminal_font_size.max(0) as u32;
+            config.terminal_font = data.terminal_font.trim().to_owned();
+            config.language = match data.language {
+                1 => "en".to_owned(),
+                2 => "cs".to_owned(),
+                _ => String::new(),
+            };
+            config.update_server = data.update_server.trim().to_owned();
+            let normalized = config.clone().normalized();
+            *config = normalized;
+        }
+        app.save_config();
+        self.window.set_settings_visible(false);
+        app.settings_changed();
+        self.refresh_sessions();
+    }
+}
+
+fn exit_code(status: Status) -> i32 {
+    match status {
+        Status::Exited(code) => code,
+        _ => 0,
+    }
+}
+
+/// Path commands of one graph row in a viewbox of 10 units per lane and 27
+/// per row, one path per lane color.
+fn graph_segments(row: &GraphRow) -> Vec<GraphSegment> {
+    let y = |anchor: Anchor| match anchor {
+        Anchor::Top => 0.0,
+        Anchor::Middle => 13.5,
+        Anchor::Bottom => 27.0,
+    };
+    let mut by_lane: HashMap<usize, String> = HashMap::new();
+    for segment in &row.segments {
+        let commands = by_lane.entry(segment.lane % LANE_COLORS.len()).or_default();
+        commands.push_str(&format!(
+            "M {} {} L {} {} ",
+            segment.from.0 * 10 + 5,
+            y(segment.from.1),
+            segment.to.0 * 10 + 5,
+            y(segment.to.1)
+        ));
+    }
+    let mut segments: Vec<(usize, String)> = by_lane.into_iter().collect();
+    segments.sort_by_key(|(lane, _)| *lane);
+    segments
+        .into_iter()
+        .map(|(lane, commands)| GraphSegment {
+            commands: commands.trim_end().into(),
+            tint: util::parse_color(LANE_COLORS[lane]),
+        })
+        .collect()
+}

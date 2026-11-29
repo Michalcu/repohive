@@ -1,0 +1,53 @@
+[package]
+name = "desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Desktop workbench for Claude Code sessions over multi-repo workspaces"
+
+[[bin]]
+name = "repohive"
+path = "src/main.rs"
+
+[dependencies]
+alacritty_terminal.workspace = true
+anyhow.workspace = true
+arboard.workspace = true
+chrono.workspace = true
+directories.workspace = true
+domain.workspace = true
+fontdb.workspace = true
+infrastructure.workspace = true
+open.workspace = true
+rfd.workspace = true
+serde_json = "1.0"
+slint = { workspace = true, features = ["unstable-winit-030"] }
+swash.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
+
+[build-dependencies]
+slint-build.workspace = true
+# Icon and metadata of the .exe; used only when building for Windows.
+winresource = "0.1"
+
+# `cargo deb -p desktop` -> dist/*.deb (called by scripts/package.sh)
+[package.metadata.deb]
+name = "repohive"
+maintainer = "Michalcu <81922993+Michalcu@users.noreply.github.com>"
+section = "devel"
+priority = "optional"
+depends = "$auto, git"
+recommends = "policykit-1 | pkexec"
+extended-description = """\
+Desktop workbench for running several Claude Code sessions over a workspace \
+with many git repositories: a session tree, a real terminal per session, \
+a read-only git overview and which session changed which file."""
+assets = [
+    ["target/release/repohive", "usr/bin/", "755"],
+    ["../../packaging/linux/repohive.desktop", "usr/share/applications/", "644"],
+    ["../../packaging/icons/repohive.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+    ["../../packaging/icons/repohive.png", "usr/share/icons/hicolor/256x256/apps/", "644"],
+    ["../../packaging/icons/repohive-48.png", "usr/share/icons/hicolor/48x48/apps/repohive.png", "644"],
+]

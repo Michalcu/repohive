@@ -1,0 +1,266 @@
+import { Button, LineEdit, ListView, CheckBox, SpinBox, ComboBox, TextEdit, ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { HiddenItem, SettingsData } from "types.slint";
+import { Modal, Muted } from "widgets.slint";
+
+export component HiddenDialog inherits Modal {
+    in property <[HiddenItem]> items;
+    in property <string> error;
+    in-out property <string> query;
+    callback search(text: string);
+    callback restore(id: string);
+    title: @tr("Hidden sessions");
+    panel-width: 760px;
+
+    Muted {
+        text: @tr("Conversations of this workspace that are not in the tree: removed ones and those started outside the app. Choosing one returns it to the tree and resumes it.");
+    }
+    search-box := LineEdit {
+        placeholder-text: @tr("Search by name or first message");
+        text <=> root.query;
+        edited(text) => { root.search(text); }
+        init => { self.focus(); }
+    }
+    if root.error != "": Text {
+        text: root.error;
+        color: Theme.danger;
+        wrap: word-wrap;
+    }
+    if root.items.length == 0 && root.error == "": Muted {
+        text: root.query == "" ? @tr("There are no hidden conversations in this workspace.") : @tr("No conversation matches the search.");
+    }
+    ListView {
+        min-height: Theme.base * 20;
+        for item in root.items: Rectangle {
+            height: Theme.base * 3.6;
+            background: touch.has-hover ? Theme.surface-hover : transparent;
+            border-radius: Theme.radius;
+            VerticalLayout {
+                padding-left: Theme.base * 0.6;
+                padding-right: Theme.base * 0.6;
+                alignment: center;
+                HorizontalLayout {
+                    spacing: Theme.base * 0.6;
+                    Text {
+                        text: item.name != "" ? item.name : @tr("(untitled)");
+                        color: Theme.text;
+                        font-weight: 600;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                    Text {
+                        text: item.modified + "  ·  " + item.short-id;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-size-small;
+                        font-family: Theme.mono-font;
+                    }
+                }
+                Text {
+                    text: item.first-message;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-size-small;
+                    overflow: elide;
+                }
+            }
+            touch := TouchArea {
+                clicked => { root.restore(item.id); }
+            }
+        }
+    }
+    HorizontalLayout {
+        alignment: end;
+        Button {
+            text: @tr("Close");
+            clicked => { root.dismissed(); }
+        }
+    }
+}
+
+component Field inherits VerticalLayout {
+    in property <string> label;
+    in property <string> hint;
+    spacing: 3px;
+    Text {
+        text: root.label;
+        color: Theme.text;
+        font-size: Theme.font-size-small;
+        font-weight: 600;
+    }
+    @children
+    if root.hint != "": Muted {
+        text: root.hint;
+    }
+}
+
+export component SettingsDialog inherits Modal {
+    in-out property <SettingsData> data;
+    in property <string> version;
+    in property <string> update-status;
+    in property <bool> update-available;
+    callback save(data: SettingsData);
+    callback check-updates();
+    callback install-update();
+    title: @tr("Settings");
+    panel-width: 680px;
+
+    ScrollView {
+        min-height: Theme.base * 28;
+        preferred-height: Theme.base * 44;
+        VerticalLayout {
+            spacing: Theme.base * 0.9;
+            padding-right: Theme.base * 0.8;
+            Field {
+                label: @tr("Session command");
+                hint: @tr("Runs in a login shell, so it may be a wrapper with its own arguments. Applies to sessions started later.");
+                LineEdit {
+                    text <=> root.data.command;
+                    placeholder-text: "claude";
+                }
+            }
+            Field {
+                label: @tr("Extra arguments, one per line");
+                hint: @tr("For example --model opus or --permission-mode acceptEdits.");
+                TextEdit {
+                    text <=> root.data.extra-args;
+                    height: Theme.base * 4.5;
+                }
+            }
+            HorizontalLayout {
+                spacing: Theme.base;
+                Field {
+                    label: @tr("Text size of the app");
+                    SpinBox {
+                        minimum: 10;
+                        maximum: 24;
+                        value <=> root.data.font-size;
+                    }
+                }
+                Field {
+                    label: @tr("Text size of terminals");
+                    SpinBox {
+                        minimum: 10;
+                        maximum: 24;
+                        value <=> root.data.terminal-font-size;
+                    }
+                }
+                Field {
+                    label: @tr("Mouse wheel speed");
+                    SpinBox {
+                        minimum: 1;
+                        maximum: 20;
+                        value <=> root.data.scroll-speed;
+                    }
+                }
+            }
+            Field {
+                label: @tr("Terminal font");
+                hint: @tr("A monospace font family installed on the system; empty chooses one automatically.");
+                LineEdit {
+                    text <=> root.data.terminal-font;
+                    placeholder-text: @tr("automatic");
+                }
+            }
+            Field {
+                label: @tr("Language");
+                ComboBox {
+                    model: [@tr("System"), "English", "Čeština"];
+                    current-index <=> root.data.language;
+                }
+            }
+            HorizontalLayout {
+                spacing: Theme.base;
+                Field {
+                    label: @tr("Repository scan depth");
+                    SpinBox {
+                        minimum: 1;
+                        maximum: 12;
+                        value <=> root.data.scan-depth;
+                    }
+                }
+                Field {
+                    label: @tr("Folders skipped by the scan, comma separated");
+                    horizontal-stretch: 1;
+                    LineEdit {
+                        text <=> root.data.skip-dirs;
+                    }
+                }
+            }
+            Field {
+                label: @tr("Ignored files");
+                hint: @tr("Lists files ignored by git that changed in the last 24 hours (build output, generated files). Their content can be shown, so files that may hold secrets are excluded by the patterns below.");
+                CheckBox {
+                    text: @tr("Show recently changed ignored files");
+                    checked <=> root.data.show-ignored;
+                }
+                LineEdit {
+                    text <=> root.data.ignored-excludes;
+                    enabled: root.data.show-ignored;
+                }
+            }
+            Field {
+                label: @tr("Update server");
+                hint: @tr("Address of the server with signed updates, for example http://server:8099/. Empty turns update checks off.");
+                LineEdit {
+                    text <=> root.data.update-server;
+                    placeholder-text: "http://…";
+                }
+            }
+            HorizontalLayout {
+                spacing: Theme.base * 0.6;
+                Muted {
+                    text: @tr("Version {}", root.version) + (root.update-status != "" ? "  ·  " + root.update-status : "");
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                Button {
+                    text: @tr("Check now");
+                    enabled: root.data.update-server != "";
+                    clicked => { root.check-updates(); }
+                }
+                if root.update-available: Button {
+                    text: @tr("Install update");
+                    primary: true;
+                    clicked => { root.install-update(); }
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        alignment: end;
+        spacing: Theme.base * 0.6;
+        Button {
+            text: @tr("Cancel");
+            clicked => { root.dismissed(); }
+        }
+        Button {
+            text: @tr("Save");
+            primary: true;
+            clicked => { root.save(root.data); }
+        }
+    }
+}
+
+export component ConfirmDialog inherits Modal {
+    in property <string> message;
+    in property <string> confirm-text;
+    callback confirmed();
+    panel-width: 460px;
+    Text {
+        text: root.message;
+        color: Theme.text;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        alignment: end;
+        spacing: Theme.base * 0.6;
+        Button {
+            text: @tr("Cancel");
+            clicked => { root.dismissed(); }
+        }
+        Button {
+            text: root.confirm-text;
+            primary: true;
+            clicked => { root.confirmed(); }
+        }
+    }
+}

@@ -1,0 +1,398 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: repohive\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: cs\n"
+"Plural-Forms: nplurals=3; plural=(n==1) ? 0 : (n>=2 && n<=4) ? 1 : 2;\n"
+
+msgid "Hidden sessions"
+msgstr "Skryté sessions"
+
+msgid "Conversations of this workspace that are not in the tree: removed ones and those started outside the app. Choosing one returns it to the tree and resumes it."
+msgstr "Konverzace tohoto workspace, které nejsou ve stromu: odebrané i ty založené mimo aplikaci. Výběrem se konverzace vrátí do stromu a obnoví."
+
+msgid "Search by name or first message"
+msgstr "Hledat podle názvu nebo první zprávy"
+
+msgid "There are no hidden conversations in this workspace."
+msgstr "V tomto workspace nejsou žádné skryté konverzace."
+
+msgid "No conversation matches the search."
+msgstr "Hledání neodpovídá žádná konverzace."
+
+msgid "(untitled)"
+msgstr "(bez názvu)"
+
+msgid "Close"
+msgstr "Zavřít"
+
+msgid "Settings"
+msgstr "Nastavení"
+
+msgid "Session command"
+msgstr "Příkaz session"
+
+msgid "Runs in a login shell, so it may be a wrapper with its own arguments. Applies to sessions started later."
+msgstr "Spouští se v login shellu, takže to může být i wrapper s vlastními argumenty. Platí pro sessions spuštěné později."
+
+msgid "Extra arguments, one per line"
+msgstr "Další argumenty, jeden na řádek"
+
+msgid "For example --model opus or --permission-mode acceptEdits."
+msgstr "Například --model opus nebo --permission-mode acceptEdits."
+
+msgid "Text size of the app"
+msgstr "Velikost textu aplikace"
+
+msgid "Text size of terminals"
+msgstr "Velikost textu terminálu"
+
+msgid "Mouse wheel speed"
+msgstr "Rychlost kolečka myši"
+
+msgid "Terminal font"
+msgstr "Písmo terminálu"
+
+msgid "A monospace font family installed on the system; empty chooses one automatically."
+msgstr "Neproporcionální písmo nainstalované v systému; prázdné pole vybere písmo automaticky."
+
+msgid "automatic"
+msgstr "automaticky"
+
+msgid "Language"
+msgstr "Jazyk"
+
+msgid "System"
+msgstr "Podle systému"
+
+msgid "Repository scan depth"
+msgstr "Hloubka hledání repozitářů"
+
+msgid "Folders skipped by the scan, comma separated"
+msgstr "Složky, které hledání přeskočí, oddělené čárkou"
+
+msgid "Ignored files"
+msgstr "Ignorované soubory"
+
+msgid "Lists files ignored by git that changed in the last 24 hours (build output, generated files). Their content can be shown, so files that may hold secrets are excluded by the patterns below."
+msgstr "Zobrazí soubory ignorované gitem, které se změnily za posledních 24 hodin (výstupy buildu, generované soubory). Jejich obsah jde zobrazit, proto se soubory, které mohou obsahovat tajné údaje, vylučují podle vzorů níže."
+
+msgid "Show recently changed ignored files"
+msgstr "Zobrazit nedávno změněné ignorované soubory"
+
+msgid "Update server"
+msgstr "Server aktualizací"
+
+msgid "Address of the server with signed updates, for example http://server:8099/. Empty turns update checks off."
+msgstr "Adresa serveru s podepsanými aktualizacemi, například http://server:8099/. Prázdné pole kontrolu aktualizací vypne."
+
+msgid "Version {}"
+msgstr "Verze {}"
+
+msgid "Check now"
+msgstr "Zkontrolovat"
+
+msgid "Install update"
+msgstr "Nainstalovat aktualizaci"
+
+msgid "Cancel"
+msgstr "Zrušit"
+
+msgid "Save"
+msgstr "Uložit"
+
+msgid "clean"
+msgstr "bez změn"
+
+msgid "{n} change"
+msgid_plural "{n} changes"
+msgstr[0] "{n} změna"
+msgstr[1] "{n} změny"
+msgstr[2] "{n} změn"
+
+msgid "submodule"
+msgstr "submodul"
+
+msgid "likely {}"
+msgstr "nejspíš {}"
+
+msgid "Select a changed file to see its diff against HEAD."
+msgstr "Vyberte změněný soubor a uvidíte jeho rozdíl proti HEAD."
+
+msgid "to push"
+msgstr "k odeslání"
+
+msgid "only on server"
+msgstr "jen na serveru"
+
+msgid "Git overview"
+msgstr "Git přehled"
+
+msgid "Refreshing…"
+msgstr "Obnovuji…"
+
+msgid "Refresh"
+msgstr "Obnovit"
+
+msgid "Only repositories with changes"
+msgstr "Jen repozitáře se změnami"
+
+msgid "A file belongs to a session when the session edited it with its edit tools. Changes made through the shell are assigned by time and marked \"likely\". When two sessions edit the same file, the diff is shared."
+msgstr "Soubor patří session, pokud ho session upravila svými nástroji pro úpravy. Změny provedené přes shell se přiřazují podle času a jsou označené „nejspíš“. Když dvě sessions upraví stejný soubor, diff je společný."
+
+msgid "Claude Code sessions over workspaces with many repositories. Each workspace opens in its own window."
+msgstr "Sessions Claude Code nad workspace s mnoha repozitáři. Každý workspace se otevře ve vlastním okně."
+
+msgid "Open folder…"
+msgstr "Otevřít složku…"
+
+msgid "No workspace yet. Open the folder you run claude from, typically one that holds several repositories."
+msgstr "Zatím žádný workspace. Otevřete složku, ze které spouštíte claude, typicky tu, která obsahuje více repozitářů."
+
+msgid "open"
+msgstr "otevřený"
+
+msgid "folder not found"
+msgstr "složka nenalezena"
+
+msgid "{n} session"
+msgid_plural "{n} sessions"
+msgstr[0] "{n} session"
+msgstr[1] "{n} sessions"
+msgstr[2] "{n} sessions"
+
+msgid "{} working"
+msgstr "{} pracuje"
+
+msgid "{} waiting"
+msgstr "{} čeká"
+
+msgid "{} finished"
+msgstr "{} hotovo"
+
+msgid "Color"
+msgstr "Barva"
+
+msgid "Forget"
+msgstr "Zapomenout"
+
+msgid "Removes the workspace from this list; its sessions stay stored."
+msgstr "Odebere workspace z tohoto seznamu; jeho sessions zůstanou uložené."
+
+msgid "New session"
+msgstr "Nová session"
+
+msgid "Session \"{}\" is running. Removing it ends its terminal; the conversation stays on disk and can be returned from Hidden sessions."
+msgstr "Session „{}“ běží. Odebráním se ukončí její terminál; konverzace zůstane na disku a jde ji vrátit ze skrytých sessions."
+
+msgid "(workspace root)"
+msgstr "(kořen workspace)"
+
+msgid "All changes"
+msgstr "Všechny změny"
+
+msgid "Only session: {}"
+msgstr "Jen session: {}"
+
+msgid "{} repositories, {} with changes, read in {} ms"
+msgstr "Repozitářů: {}, se změnami: {}, načteno za {} ms"
+
+msgid "No change belongs to this session."
+msgstr "Této session nepatří žádná změna."
+
+msgid "No repository has changes. Turn off \"Only repositories with changes\" to see all of them."
+msgstr "Žádný repozitář nemá změny. Vypněte „Jen repozitáře se změnami“ a uvidíte všechny."
+
+msgid "No git repository found in the workspace. The scan looks for folders with .git down to the depth set in Settings."
+msgstr "Ve workspace není žádný git repozitář. Hledají se složky s .git do hloubky nastavené v Nastavení."
+
+msgid "The repository has no commits yet."
+msgstr "Repozitář zatím nemá žádný commit."
+
+msgid "Loading…"
+msgstr "Načítám…"
+
+msgid "The history could not be read: {}"
+msgstr "Historii se nepodařilo přečíst: {}"
+
+msgid "Choose a repository."
+msgstr "Vyberte repozitář."
+
+msgid "Not started"
+msgstr "Nespuštěno"
+
+msgid "Ready"
+msgstr "Připravena"
+
+msgid "Waiting for you"
+msgstr "Čeká na vás"
+
+msgid "Working"
+msgstr "Pracuje"
+
+msgid "Finished in background"
+msgstr "Dopracovala na pozadí"
+
+msgid "Ended (code {})"
+msgstr "Ukončeno (kód {})"
+
+msgid "modified"
+msgstr "upraveno"
+
+msgid "added"
+msgstr "přidáno"
+
+msgid "deleted"
+msgstr "smazáno"
+
+msgid "renamed"
+msgstr "přejmenováno"
+
+msgid "untracked"
+msgstr "nesledováno"
+
+msgid "conflict"
+msgstr "konflikt"
+
+msgid "ignored, changed recently"
+msgstr "ignorováno, nedávno změněno"
+
+msgid "worktree"
+msgstr "worktree"
+
+msgid "repository"
+msgstr "repozitář"
+
+msgid "The session could not start: {}. Check the session command in Settings."
+msgstr "Session se nepodařilo spustit: {}. Zkontrolujte příkaz session v Nastavení."
+
+msgid "The conversation is no longer on disk. It may have been deleted outside the app."
+msgstr "Konverzace už na disku není. Mohla být smazána mimo aplikaci."
+
+msgid "The workspace folder could not be read: {}. Check that it still exists."
+msgstr "Složku workspace se nepodařilo přečíst: {}. Zkontrolujte, že pořád existuje."
+
+msgid "The list of conversations could not be read: {}."
+msgstr "Seznam konverzací se nepodařilo přečíst: {}."
+
+msgid "The app data could not be saved: {}. Check free space and permissions of the config folder."
+msgstr "Data aplikace se nepodařilo uložit: {}. Zkontrolujte volné místo a oprávnění konfigurační složky."
+
+msgid "The folder could not be opened: {}."
+msgstr "Složku se nepodařilo otevřít: {}."
+
+msgid "The repository is not part of the workspace any more. Refresh the overview."
+msgstr "Repozitář už není součástí workspace. Obnovte přehled."
+
+msgid "Git reported an error: {}"
+msgstr "Git ohlásil chybu: {}"
+
+msgid "The clipboard is not available: {}"
+msgstr "Schránka není dostupná: {}"
+
+msgid "The workspace is open. Close its window first."
+msgstr "Workspace je otevřený. Nejdřív zavřete jeho okno."
+
+msgid "Checking…"
+msgstr "Kontroluji…"
+
+msgid "You have the newest version ({})."
+msgstr "Máte nejnovější verzi ({})."
+
+msgid "Version {} is available."
+msgstr "Je dostupná verze {}."
+
+msgid "Version {} is available, but without a package for this platform."
+msgstr "Je dostupná verze {}, ale bez balíčku pro tuto platformu."
+
+msgid "Downloading version {}…"
+msgstr "Stahuji verzi {}…"
+
+msgid "The app closes; a separate window finishes the installation and starts it again."
+msgstr "Aplikace se zavře, instalaci dokončí samostatné okno a pak ji znovu spustí."
+
+msgid "Starting the installer; confirm it in Windows. The app closes."
+msgstr "Spouštím instalátor; potvrďte ho ve Windows. Aplikace se zavře."
+
+msgid "Update failed: {}"
+msgstr "Aktualizace selhala: {}"
+
+msgid "Binary file; no text diff to show."
+msgstr "Binární soubor; textový rozdíl nejde zobrazit."
+
+msgid "The file is too large to show ({})."
+msgstr "Soubor je příliš velký na zobrazení ({})."
+
+msgid "The diff is too large; only its beginning is shown."
+msgstr "Rozdíl je příliš velký; zobrazuje se jen jeho začátek."
+
+msgid "A folder; its files are listed separately."
+msgstr "Složka; její soubory jsou uvedené zvlášť."
+
+msgid "No differences against HEAD."
+msgstr "Proti HEAD nejsou žádné rozdíly."
+
+msgid "RepoHive update"
+msgstr "Aktualizace RepoHive"
+
+msgid "Installing; confirm with the administrator password in the system dialog…"
+msgstr "Instaluji; potvrďte heslem správce v systémovém dialogu…"
+
+msgid "The update was not installed: {}. The previous version stays installed."
+msgstr "Aktualizace se nenainstalovala: {}. Původní verze zůstala nainstalovaná."
+
+msgid "Start RepoHive"
+msgstr "Spustit RepoHive"
+
+msgid "Sessions"
+msgstr "Sessions"
+
+msgid "+ New"
+msgstr "+ Nová"
+
+msgid "No sessions yet. Create one with + New; it starts when you select it."
+msgstr "Zatím žádné sessions. Založte ji tlačítkem + Nová; spustí se, až ji vyberete."
+
+msgid "F2 rename · Del remove · Alt+↑↓ move · Ctrl+Shift+↑↓ switch from the terminal"
+msgstr "F2 přejmenovat · Del odebrat · Alt+↑↓ přesunout · Ctrl+Shift+↑↓ přepnout z terminálu"
+
+msgid "Workspaces"
+msgstr "Workspaces"
+
+msgid "context {}%"
+msgstr "kontext {} %"
+
+msgid "Start again"
+msgstr "Spustit znovu"
+
+msgid "Start"
+msgstr "Spustit"
+
+msgid "Hide panel"
+msgstr "Skrýt panel"
+
+msgid "Changes panel"
+msgstr "Panel změn"
+
+msgid "Create a session with + New. Each session is a terminal running Claude Code in the workspace folder."
+msgstr "Založte session tlačítkem + Nová. Každá session je terminál, ve kterém běží Claude Code ve složce workspace."
+
+msgid "Select a session in the tree. It starts (or resumes) when selected."
+msgstr "Vyberte session ve stromu. Spustí se (nebo obnoví), až ji vyberete."
+
+msgid "Changes"
+msgstr "Změny"
+
+msgid "Commits"
+msgstr "Commity"
+
+msgid "This session has not edited any file yet. Edits made through the shell appear in the Git overview."
+msgstr "Tato session zatím neupravila žádný soubor. Úpravy provedené přes shell najdete v Git přehledu."
+
+msgid "Remove session"
+msgstr "Odebrat session"
+
+msgid "Remove"
+msgstr "Odebrat"

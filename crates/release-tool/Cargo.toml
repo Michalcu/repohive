@@ -1,0 +1,17 @@
+[package]
+name = "release-tool"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Signs and publishes RepoHive updates (called by scripts/release.sh)"
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+chrono.workspace = true
+directories.workspace = true
+ed25519-dalek.workspace = true
+getrandom = "0.3"
+infrastructure.workspace = true
+serde_json.workspace = true

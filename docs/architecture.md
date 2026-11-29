@@ -1,0 +1,104 @@
+# Architecture
+
+RepoHive is one process with several windows: the list of workspaces and one window per open
+workspace. It is written in Rust with a [Slint](https://slint.dev) user interface.
+
+```
+crates/domain           types and rules without I/O: sessions, git status parsing,
+                        commit graph layout, diff parsing, ownership of changes
+crates/infrastructure   files, processes and network: configuration, pseudo-terminals,
+                        terminal emulation, git, Claude Code transcripts, hook server, updates
+crates/desktop          the Slint UI and the glue (binary `repohive`)
+crates/release-tool     signs and publishes updates
+scripts/                packaging, releasing, checks, test workspace, fake claude
+packaging/              .desktop file, icons, Windows installer, update server
+```
+
+## Threads
+
+All application state lives on the UI thread (`desktop::app::App`, one `Workspace` per window).
+Work that may take long runs on threads and hands its result back with
+`slint::invoke_from_event_loop` (`app::post`):
+
+- one reader thread and one waiter thread per terminal,
+- the hook server thread,
+- git overview, diffs, commit history and the list of transcripts on short-lived threads,
+- the update check.
+
+## Terminals
+
+`infrastructure::terminal::Terminal` owns a pseudo-terminal (`portable-pty`, ConPTY on
+Windows) and an emulated screen (`alacritty_terminal`). The reader thread feeds output into the
+screen and marks the terminal as changed. On Unix the session command runs through the user's
+login shell (`$SHELL -l -c 'exec <command> "$@"'`), because an app started from a desktop
+environment does not get the PATH of the user's shell profile.
+
+`desktop::terminal` draws the visible screen into an RGBA image (glyphs rasterized with `swash`
+from system fonts found with `fontdb`, box drawing drawn as rectangles) and shows it in a Slint
+`Image`. A 16 ms timer renders only when the visible terminal changed. Keys and mouse events
+are translated into the sequences a terminal program expects (`terminal::input`). In programs
+that track the mouse (Claude Code in full-screen mode) one wheel step sends several reports,
+which is how the wheel speed setting works; `CLAUDE_CODE_SCROLL_SPEED` is fixed to 1.
+
+## Claude Code
+
+- **Start.** A new session gets an ID from RepoHive: `claude --session-id <id>`. A session
+  whose transcript exists is resumed: `claude --resume <id>`. Both get
+  `--settings <data folder>/workspaces/<workspace id>/settings/<key>.json`.
+- **Hooks.** That settings file registers HTTP hooks (`UserPromptSubmit`, `PreToolUse`,
+  `PostToolUse`, `Stop`, `Notification`) pointing at a server on `127.0.0.1` with a random port
+  and a random token in the path. They drive the session state. Claude Code merges the file with
+  the user's own settings.
+- **Status line.** The same file sets the status line command to
+  `repohive --statusline <url>`; in that mode the binary only forwards the JSON it reads from
+  standard input. It reports model, effort, context use and cost.
+- **Transcripts** are read from `<CLAUDE_CONFIG_DIR or ~/.claude>/projects/<encoded path>/`,
+  where the encoded path replaces every character other than an ASCII letter or digit with
+  `-`. They are read incrementally (they only grow) for titles (`custom-title` before
+  `ai-title`), the first user message and the files edited by edit tools, including
+  `<id>/subagents/*.jsonl`.
+- When Claude Code switches a session to a new ID (`/clear`, a fork), the hook payload carries
+  the new ID and the tree item follows it.
+
+## Git
+
+`infrastructure::git::run` is the only place that starts git. It refuses any subcommand except
+`status`, `diff`, `rev-parse` and `log`, passes arguments as an array (paths contain `#` and
+spaces), and sets `GIT_OPTIONAL_LOCKS=0`.
+
+- **Scan:** every folder with `.git` down to the configured depth, also inside repositories
+  (submodules). `.git` as a folder is a repository; as a file pointing into `/modules/` a
+  submodule, otherwise a worktree. Symbolic links are not followed.
+- **Status:** `status --porcelain=v2 --branch --untracked-files=all -z`, parsed in
+  `domain::git::status`. Untracked entries that are themselves scanned repositories are left
+  out, so a root repository never lists nested ones as changes. At most 8 processes run at once.
+- **Diff** against HEAD (`diff -M HEAD -- [orig] path`, `--cached` before the first commit,
+  `--submodule=log` for submodules); untracked and ignored files are shown whole. Large and
+  binary files are only described; diffs are cut at 400 kB.
+- **Log:** the last 100 commits of HEAD and its upstream; commits only local or only on the
+  server are marked. `domain::git::graph` lays out at most 8 lanes.
+
+## Ownership of changes
+
+A changed file belongs to the sessions whose transcripts record an edit of it; an untracked
+folder or a submodule belongs to sessions that edited something inside. Changes without a
+record are attributed to sessions that were working when the file was last modified
+(`domain::workspans`, kept in memory) and shown as "likely".
+
+## Data
+
+```
+<config>/config.json                         settings and known workspaces
+<config>/workspaces/<id>/sessions.json       session tree and names of hidden sessions
+<config>/workspaces/<id>/settings/<key>.json Claude Code settings of one session
+```
+
+`<config>` is `~/.config/repohive` (`%APPDATA%\repohive`), or `REPOHIVE_CONFIG_DIR`. Files are
+written atomically (temporary file and rename).
+
+## Translations
+
+Texts in `.slint` files use `@tr()` without a context, so one text has one translation. The
+`.po` files in `crates/desktop/lang` are bundled at build time; the language follows the system
+or the setting and switches at run time. Messages that Rust produces are passed to the UI as
+codes and turned into text by the `Texts` global.

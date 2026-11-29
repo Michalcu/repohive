@@ -1,0 +1,95 @@
+//! Small helpers for the user interface.
+
+use std::time::SystemTime;
+
+use chrono::{DateTime, Local, TimeZone};
+use slint::Color;
+use slint::winit_030::WinitWindowAccessor;
+
+/// "cs" when the system language is Czech, otherwise "en".
+pub fn system_language() -> String {
+    for name in ["LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE"] {
+        if let Ok(value) = std::env::var(name)
+            && !value.is_empty()
+        {
+            return if value.to_ascii_lowercase().starts_with("cs") {
+                "cs".into()
+            } else {
+                "en".into()
+            };
+        }
+    }
+    "en".into()
+}
+
+pub fn parse_color(hex: &str) -> Color {
+    let hex = hex.trim_start_matches('#');
+    let value = u32::from_str_radix(hex, 16).unwrap_or(0x888888);
+    Color::from_rgb_u8((value >> 16) as u8, (value >> 8) as u8, value as u8)
+}
+
+pub fn format_time_ms(ms: i64) -> String {
+    if ms <= 0 {
+        return String::new();
+    }
+    match Local.timestamp_millis_opt(ms).single() {
+        Some(time) => time.format("%Y-%m-%d %H:%M").to_string(),
+        None => String::new(),
+    }
+}
+
+pub fn format_system_time(time: SystemTime) -> String {
+    let time: DateTime<Local> = time.into();
+    time.format("%Y-%m-%d %H:%M").to_string()
+}
+
+pub fn format_unix(seconds: i64) -> String {
+    match Local.timestamp_opt(seconds, 0).single() {
+        Some(time) => time.format("%Y-%m-%d %H:%M").to_string(),
+        None => String::new(),
+    }
+}
+
+/// Shows a window on top and gives it the keyboard focus.
+pub fn bring_forward(window: &slint::Window) {
+    window.set_minimized(false);
+    window.with_winit_window(|winit| winit.focus_window());
+}
+
+pub fn window_has_focus(window: &slint::Window) -> bool {
+    window
+        .with_winit_window(|winit| winit.has_focus())
+        .unwrap_or(true)
+}
+
+/// Quotes a word for the shell that runs the status line command.
+pub fn shell_quote(text: &str) -> String {
+    if cfg!(windows) {
+        format!("\"{text}\"")
+    } else {
+        format!("'{}'", text.replace('\'', "'\\''"))
+    }
+}
+
+/// The status line command: this program, which passes the state of the
+/// session to the hook server. `None` when the program path is unknown.
+pub fn status_line_command(status_url: &str) -> Option<String> {
+    let executable = std::env::current_exe().ok()?;
+    Some(format!(
+        "{} {} {}",
+        shell_quote(&executable.to_string_lossy()),
+        crate::STATUS_LINE_FLAG,
+        shell_quote(status_url)
+    ))
+}
+
+/// The monospace font for diffs and paths in the user interface.
+pub fn mono_font() -> &'static str {
+    if cfg!(windows) {
+        "Consolas"
+    } else if cfg!(target_os = "macos") {
+        "Menlo"
+    } else {
+        "DejaVu Sans Mono"
+    }
+}

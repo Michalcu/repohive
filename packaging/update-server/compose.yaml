@@ -1,0 +1,15 @@
+# RepoHive update server: static files from ./www (filled by
+# scripts/release.sh). Port 8099 listens on all interfaces; expose it only to
+# a network you trust (e.g. a VPN).
+# Start: docker compose -f packaging/update-server/compose.yaml up -d
+name: repohive-updates
+
+services:
+  web:
+    image: nginx:alpine
+    restart: unless-stopped
+    ports:
+      - "8099:80"
+    volumes:
+      - ./www:/usr/share/nginx/html:ro
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro

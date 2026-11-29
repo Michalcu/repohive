@@ -1,0 +1,74 @@
+import { Button, Spinner } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+
+// The separate window that installs an update on Linux: the app closes,
+// this window installs the package and starts the new version.
+export component UpdaterWindow inherits Window {
+    title: @tr("RepoHive update");
+    icon: @image-url("../../../packaging/icons/repohive.png");
+    width: 480px;
+    background: Theme.background;
+
+    in property <string> package-name;
+    // "running" | "failed"
+    in-out property <string> state: "running";
+    in-out property <string> detail;
+    callback launch-app();
+    callback close-requested();
+
+    VerticalLayout {
+        padding: 24px;
+        spacing: 16px;
+        HorizontalLayout {
+            spacing: 14px;
+            Image {
+                width: 44px;
+                height: 44px;
+                source: @image-url("../../../packaging/icons/repohive.png");
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 2px;
+                Text {
+                    text: @tr("RepoHive update");
+                    font-size: 17px;
+                    font-weight: 700;
+                    color: Theme.text;
+                }
+                Text {
+                    text: root.package-name;
+                    font-size: 12px;
+                    color: Theme.text-muted;
+                    overflow: elide;
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            if root.state == "running": Spinner {
+                width: 18px;
+                height: 18px;
+                indeterminate: true;
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: root.state == "running" ? @tr("Installing; confirm with the administrator password in the system dialog…") : @tr("The update was not installed: {}. The previous version stays installed.", root.detail);
+                wrap: word-wrap;
+                color: root.state == "failed" ? Theme.danger : Theme.text;
+            }
+        }
+        if root.state == "failed": HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            Button {
+                text: @tr("Close");
+                clicked => { root.close-requested(); }
+            }
+            Button {
+                text: @tr("Start RepoHive");
+                primary: true;
+                clicked => { root.launch-app(); }
+            }
+        }
+    }
+}

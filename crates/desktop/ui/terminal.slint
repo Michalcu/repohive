@@ -1,0 +1,92 @@
+import { Theme } from "theme.slint";
+
+// Shows a frame rendered in Rust and forwards keyboard and mouse input.
+// Pointer kinds: 0 press, 1 release, 2 move. Buttons: 0 left, 1 middle, 2 right, -1 none.
+export component TerminalArea inherits Rectangle {
+    in property <image> frame;
+    // Scrollbar: offset from the bottom, history lines and screen lines.
+    in property <int> scroll-offset;
+    in property <int> scroll-history;
+    in property <int> scroll-screen;
+    out property <bool> focused: scope.has-focus;
+
+    callback key(text: string, control: bool, alt: bool, shift: bool, meta: bool) -> bool;
+    callback pointer(kind: int, button: int, x: length, y: length, control: bool, alt: bool, shift: bool);
+    callback scrolled(delta-y: length, x: length, y: length, control: bool, shift: bool);
+    callback geometry(width: length, height: length);
+    callback focus-changed(focused: bool);
+
+    public function focus-terminal() {
+        scope.focus();
+    }
+
+    background: Theme.terminal-background;
+    clip: true;
+
+    init => {
+        root.geometry(self.width, self.height);
+    }
+    changed width => {
+        root.geometry(self.width, self.height);
+    }
+    changed height => {
+        root.geometry(self.width, self.height);
+    }
+
+    Image {
+        x: 0;
+        y: 0;
+        width: root.frame.width * 1phx;
+        height: root.frame.height * 1phx;
+        source: root.frame;
+    }
+
+    scope := FocusScope {
+        focus-gained => {
+            root.focus-changed(true);
+        }
+        focus-lost => {
+            root.focus-changed(false);
+        }
+        key-pressed(event) => {
+            if root.key(event.text, event.modifiers.control, event.modifiers.alt, event.modifiers.shift, event.modifiers.meta) {
+                return accept;
+            }
+            return reject;
+        }
+
+        touch := TouchArea {
+            mouse-cursor: text;
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.down {
+                    scope.focus();
+                }
+                if event.kind == PointerEventKind.down || event.kind == PointerEventKind.up {
+                    root.pointer(
+                        event.kind == PointerEventKind.down ? 0 : 1,
+                        event.button == PointerEventButton.left ? 0 : event.button == PointerEventButton.middle ? 1 : event.button == PointerEventButton.right ? 2 : -1,
+                        self.mouse-x, self.mouse-y,
+                        event.modifiers.control, event.modifiers.alt, event.modifiers.shift);
+                }
+            }
+            moved => {
+                root.pointer(2, -1, self.mouse-x, self.mouse-y, false, false, false);
+            }
+            scroll-event(event) => {
+                root.scrolled(event.delta-y, self.mouse-x, self.mouse-y, event.modifiers.control, event.modifiers.shift);
+                accept
+            }
+        }
+    }
+
+    // Read-only scrollbar indicator, shown only when there is history.
+    if root.scroll-history > 0: Rectangle {
+        property <float> total: root.scroll-history + root.scroll-screen;
+        x: root.width - 6px;
+        width: 4px;
+        height: max(root.height * root.scroll-screen / total, 16px);
+        y: (root.height - self.height) * (1 - root.scroll-offset / root.scroll-history);
+        border-radius: 2px;
+        background: root.scroll-offset > 0 ? #ffffff60 : #ffffff28;
+    }
+}

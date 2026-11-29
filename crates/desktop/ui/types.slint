@@ -1,0 +1,106 @@
+// Data passed between Rust and the user interface.
+
+export struct SessionItem {
+    key: string,
+    name: string,
+    status: string,
+    exit-code: int,
+    active: bool,
+}
+
+export struct SessionHeader {
+    key: string,
+    name: string,
+    status: string,
+    exit-code: int,
+    model: string,
+    effort: string,
+    context-known: bool,
+    context-percent: float,
+    cost: string,
+}
+
+// One row of the git overview: a group heading, a repository or a file.
+export struct GitRow {
+    row-kind: string,
+    repo: int,
+    file: int,
+    text: string,
+    detail: string,
+    repo-kind: string,
+    branch: string,
+    detached: bool,
+    ahead: int,
+    behind: int,
+    has-upstream: bool,
+    change-count: int,
+    status: string,
+    letter: string,
+    submodule: bool,
+    sessions: string,
+    guessed: bool,
+    error: string,
+    selected: bool,
+}
+
+export struct GraphSegment {
+    commands: string,
+    tint: color,
+}
+
+export struct CommitRow {
+    short: string,
+    subject: string,
+    author: string,
+    date: string,
+    refs: string,
+    place: string,
+    graph-lanes: int,
+    node-column: int,
+    segments: [GraphSegment],
+}
+
+export struct DiffRow {
+    kind: string,
+    text: string,
+    old: string,
+    new: string,
+}
+
+export struct HiddenItem {
+    id: string,
+    short-id: string,
+    name: string,
+    first-message: string,
+    modified: string,
+}
+
+export struct SettingsData {
+    command: string,
+    extra-args: string,
+    scan-depth: int,
+    skip-dirs: string,
+    show-ignored: bool,
+    ignored-excludes: string,
+    scroll-speed: int,
+    font-size: int,
+    terminal-font-size: int,
+    terminal-font: string,
+    language: int,
+    update-server: string,
+}
+
+export struct WorkspaceCard {
+    id: string,
+    name: string,
+    path: string,
+    tint: color,
+    initials: string,
+    open: bool,
+    missing: bool,
+    last-opened: string,
+    session-count: int,
+    working: int,
+    waiting: int,
+    done: int,
+}

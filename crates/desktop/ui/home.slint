@@ -1,0 +1,165 @@
+import { Button, ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { WorkspaceCard } from "types.slint";
+import { Muted, ToolButton, WorkspaceBadge } from "widgets.slint";
+
+export component HomeWindow inherits Window {
+    in property <[WorkspaceCard]> workspaces;
+    in property <[color]> colors;
+    in property <length> font-base: 14px;
+    in-out property <string> message;
+    in-out property <string> coloring-id;
+    callback choose-folder();
+    callback open-workspace(id: string);
+    callback forget-workspace(id: string);
+    callback set-color(id: string, index: int);
+
+    title: "RepoHive";
+    preferred-width: 860px;
+    preferred-height: 640px;
+    min-width: 560px;
+    min-height: 400px;
+    background: Theme.background;
+    icon: @image-url("../../../packaging/icons/repohive.png");
+    default-font-size: root.font-base;
+    init => {
+        Theme.base = root.font-base;
+    }
+    changed font-base => {
+        Theme.base = root.font-base;
+    }
+
+    VerticalLayout {
+        padding: Theme.base * 1.4;
+        spacing: Theme.base;
+        HorizontalLayout {
+            spacing: Theme.base;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                Text {
+                    text: "RepoHive";
+                    color: Theme.text;
+                    font-size: Theme.font-size-title;
+                    font-weight: 700;
+                }
+                Muted {
+                    text: @tr("Claude Code sessions over workspaces with many repositories. Each workspace opens in its own window.");
+                }
+            }
+            Button {
+                text: @tr("Open folder…");
+                primary: true;
+                clicked => { root.choose-folder(); }
+            }
+        }
+        if root.message != "": Text {
+            text: root.message;
+            color: Theme.danger;
+            wrap: word-wrap;
+        }
+        if root.workspaces.length == 0: Muted {
+            text: @tr("No workspace yet. Open the folder you run claude from, typically one that holds several repositories.");
+        }
+        ListView {
+            for card in root.workspaces: Rectangle {
+                height: Theme.base * 4.6;
+                VerticalLayout {
+                    padding-bottom: Theme.base * 0.5;
+                    Rectangle {
+                        background: touch.has-hover ? Theme.surface-hover : Theme.surface;
+                        border-radius: Theme.radius * 1.5;
+                        border-width: card.open ? 1px : 0px;
+                        border-color: card.tint;
+                        touch := TouchArea {
+                            enabled: !card.missing;
+                            clicked => { root.open-workspace(card.id); }
+                        }
+                        HorizontalLayout {
+                            padding: Theme.base * 0.7;
+                            spacing: Theme.base * 0.8;
+                            WorkspaceBadge {
+                                y: (parent.height - self.height) / 2;
+                                initials: card.initials;
+                                tint: card.tint;
+                                width: Theme.base * 2.6;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 1;
+                                HorizontalLayout {
+                                    spacing: Theme.base * 0.6;
+                                    Text {
+                                        text: card.name;
+                                        color: card.missing ? Theme.text-muted : Theme.text;
+                                        font-weight: 600;
+                                        overflow: elide;
+                                    }
+                                    if card.open: Text {
+                                        text: @tr("open");
+                                        color: card.tint;
+                                        font-size: Theme.font-size-small;
+                                        vertical-alignment: center;
+                                    }
+                                    if card.missing: Text {
+                                        text: @tr("folder not found");
+                                        color: Theme.danger;
+                                        font-size: Theme.font-size-small;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                Text {
+                                    text: card.path;
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-size-small;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: @tr("{n} session" | "{n} sessions" % card.session-count)
+                                        + (card.working > 0 ? " · " + @tr("{} working", card.working) : "")
+                                        + (card.waiting > 0 ? " · " + @tr("{} waiting", card.waiting) : "")
+                                        + (card.done > 0 ? " · " + @tr("{} finished", card.done) : "")
+                                        + (card.last-opened != "" ? " · " + card.last-opened : "");
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-size-small;
+                                    overflow: elide;
+                                }
+                            }
+                            if root.coloring-id == card.id: HorizontalLayout {
+                                spacing: 4px;
+                                alignment: center;
+                                for tint[index] in root.colors: Rectangle {
+                                    width: Theme.base * 1.3;
+                                    height: self.width;
+                                    y: (parent.height - self.height) / 2;
+                                    border-radius: self.width / 2;
+                                    background: tint;
+                                    border-width: tint == card.tint ? 2px : 0px;
+                                    border-color: Theme.text;
+                                    TouchArea {
+                                        clicked => {
+                                            root.set-color(card.id, index);
+                                            root.coloring-id = "";
+                                        }
+                                    }
+                                }
+                            }
+                            ToolButton {
+                                y: (parent.height - self.height) / 2;
+                                text: @tr("Color");
+                                active: root.coloring-id == card.id;
+                                clicked => { root.coloring-id = root.coloring-id == card.id ? "" : card.id; }
+                            }
+                            ToolButton {
+                                y: (parent.height - self.height) / 2;
+                                text: @tr("Forget");
+                                enabled: !card.open;
+                                tooltip: @tr("Removes the workspace from this list; its sessions stay stored.");
+                                clicked => { root.forget-workspace(card.id); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

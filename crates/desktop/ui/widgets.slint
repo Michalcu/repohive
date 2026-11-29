@@ -1,0 +1,201 @@
+import { Theme } from "theme.slint";
+import { Texts } from "texts.slint";
+
+// The state of a session drawn as a shape, so that it is not told apart by
+// color only.
+export component StatusMark inherits Rectangle {
+    in property <string> status;
+    width: Theme.base * 0.9;
+    height: self.width;
+
+    if root.status == "not-started": Rectangle {
+        width: parent.width * 0.8;
+        height: self.width;
+        border-radius: self.width / 2;
+        border-width: 1.5px;
+        border-color: Theme.neutral;
+    }
+    if root.status == "idle": Rectangle {
+        width: parent.width * 0.6;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: Theme.text-muted;
+    }
+    if root.status == "needs-input": Path {
+        width: parent.width;
+        height: parent.height;
+        viewbox-width: 10;
+        viewbox-height: 10;
+        commands: "M 5 0.5 L 9.6 9.3 L 0.4 9.3 Z";
+        fill: Theme.warning;
+    }
+    if root.status == "working": Rectangle {
+        width: parent.width * 0.85;
+        height: self.width;
+        border-radius: self.width / 2;
+        border-width: 2px;
+        border-color: Theme.accent;
+        Rectangle {
+            width: parent.width * 0.4;
+            height: self.width;
+            border-radius: self.width / 2;
+            background: Theme.accent;
+            opacity: 0.35 + 0.65 * abs(sin(animation-tick() / 1.2s * 180deg));
+        }
+    }
+    if root.status == "done": Path {
+        width: parent.width;
+        height: parent.height;
+        viewbox-width: 10;
+        viewbox-height: 10;
+        commands: "M 1 5.5 L 4 8.5 L 9 1.5";
+        stroke: Theme.success;
+        stroke-width: 2px;
+    }
+    if root.status == "exited": Rectangle {
+        width: parent.width * 0.7;
+        height: self.width;
+        background: Theme.danger;
+        border-radius: 1px;
+    }
+}
+
+export component StatusPill inherits Rectangle {
+    in property <string> status;
+    in property <int> exit-code;
+    height: Theme.base * 1.6;
+    horizontal-stretch: 0;
+    width: pill-layout.preferred-width;
+    border-radius: self.height / 2;
+    background: Theme.surface-alt;
+    border-width: 1px;
+    border-color: Theme.border;
+    pill-layout := HorizontalLayout {
+        padding-left: Theme.base * 0.5;
+        padding-right: Theme.base * 0.6;
+        spacing: Theme.base * 0.4;
+        alignment: start;
+        StatusMark {
+            status: root.status;
+            y: (parent.height - self.height) / 2;
+        }
+        Text {
+            text: Texts.status(root.status, root.exit-code);
+            color: Theme.text;
+            font-size: Theme.font-size-small;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// A flat button for toolbars; keyboard focusable with a visible focus ring.
+export component ToolButton inherits Rectangle {
+    in property <string> text;
+    in property <string> tooltip;
+    in property <bool> active;
+    in property <bool> enabled: true;
+    in property <int> badge: 0;
+    callback clicked;
+    min-width: label.preferred-width + Theme.base * 1.4;
+    height: Theme.base * 2;
+    border-radius: Theme.radius;
+    background: root.active ? Theme.accent-muted : touch.has-hover && root.enabled ? Theme.surface-hover : transparent;
+    border-width: focus.has-focus ? 2px : 0px;
+    border-color: Theme.accent;
+    opacity: root.enabled ? 1 : 0.45;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+
+    label := Text {
+        text: root.text;
+        color: root.active ? Theme.text : Theme.text-muted;
+        font-size: Theme.font-size-body;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+    if root.badge > 0: Rectangle {
+        x: parent.width - self.width + 2px;
+        y: -2px;
+        height: Theme.base * 1.05;
+        width: max(self.height, badge-text.preferred-width + 6px);
+        border-radius: self.height / 2;
+        background: Theme.warning;
+        badge-text := Text {
+            text: root.badge;
+            color: #1b1c1f;
+            font-size: Theme.base * 0.7;
+            font-weight: 700;
+        }
+    }
+    // The focus scope sits below the touch area: clicks go to the button,
+    // Tab still reaches it for keyboard use.
+    focus := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == " " || event.text == "\n" {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A dimmed layer with a centered panel for dialogs.
+export component Modal inherits Rectangle {
+    in property <length> panel-width: 520px;
+    in property <string> title;
+    callback dismissed;
+    background: #00000099;
+    TouchArea {
+        clicked => { root.dismissed(); }
+    }
+    panel := Rectangle {
+        width: min(root.panel-width, root.width - 40px);
+        height: min(content.preferred-height, root.height - 40px);
+        background: Theme.surface;
+        border-radius: Theme.radius * 1.5;
+        border-width: 1px;
+        border-color: Theme.border;
+        TouchArea { }
+        content := VerticalLayout {
+            padding: Theme.base * 1.2;
+            spacing: Theme.base * 0.8;
+            Text {
+                text: root.title;
+                color: Theme.text;
+                font-size: Theme.base * 1.2;
+                font-weight: 600;
+            }
+            @children
+        }
+    }
+}
+
+export component Muted inherits Text {
+    color: Theme.text-muted;
+    font-size: Theme.font-size-small;
+    wrap: word-wrap;
+}
+
+// A colored square with the workspace initials.
+export component WorkspaceBadge inherits Rectangle {
+    in property <string> initials;
+    in property <color> tint;
+    width: Theme.base * 2;
+    height: self.width;
+    border-radius: Theme.radius;
+    background: root.tint;
+    Text {
+        text: root.initials;
+        color: #1b1c1f;
+        font-weight: 700;
+        font-size: Theme.base * 0.8;
+    }
+}
