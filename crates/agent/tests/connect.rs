@@ -504,7 +504,7 @@ fn workspace_sessions_report_their_state() {
         panic!("not reopened");
     };
     assert_eq!(again.tree, tree);
-    assert_eq!(again.running, [key.clone()]);
+    assert_eq!(again.running, std::slice::from_ref(&key));
 
     connection.type_text(channel, "exit\r");
     connection.wait_event("exited", |e| {
