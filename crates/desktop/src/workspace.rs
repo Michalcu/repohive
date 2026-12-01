@@ -809,6 +809,11 @@ impl Workspace {
             }
         }));
 
+        window.on_stop_agent(with!(weak, |ws| {
+            if let (Some(app), Some(remote)) = (ws.app(), ws.remote()) {
+                app.stop_agent(remote.host.clone());
+            }
+        }));
         window.window().on_close_requested({
             let weak = weak.clone();
             move || {
@@ -1286,6 +1291,9 @@ impl Workspace {
             sessions,
             PathBuf::new(),
         )?;
+        if let Some(remote) = workspace.remote() {
+            workspace.window.set_remote_host(remote.host.clone().into());
+        }
         workspace.apply_remote(info);
         Ok(workspace)
     }

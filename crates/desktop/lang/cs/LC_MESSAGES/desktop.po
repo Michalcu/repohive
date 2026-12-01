@@ -555,3 +555,24 @@ msgstr "ssh se ptá (tento text pochází od ssh nebo serveru):"
 
 msgid "user@server, server:2222 or a name from ~/.ssh/config"
 msgstr "uživatel@server, server:2222 nebo název z ~/.ssh/config"
+
+msgid "Server"
+msgstr "Server"
+
+msgid "The sessions of this workspace run on {} and keep running when RepoHive closes or the connection drops."
+msgstr "Sessions tohoto workspace běží na {} a pokračují i po zavření RepoHive nebo výpadku spojení."
+
+msgid "Stop the agent on {}…"
+msgstr "Ukončit agenta na {}…"
+
+msgid "Stop the agent"
+msgstr "Ukončit agenta"
+
+msgid "Stop the RepoHive agent on {}? Every session it runs there ends and the windows of its workspaces close. The conversations stay and resume when you open the workspace again."
+msgstr "Ukončit agenta RepoHive na {}? Všechny sessions, které tam běží, skončí a okna jeho workspace se zavřou. Konverzace zůstanou a obnoví se, až workspace znovu otevřete."
+
+msgid "Stop agent"
+msgstr "Ukončit agenta"
+
+msgid "on a server"
+msgstr "na serveru"

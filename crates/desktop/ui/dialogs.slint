@@ -97,6 +97,9 @@ export component SettingsDialog inherits Modal {
     in property <string> version;
     in property <string> update-status;
     in property <bool> update-available;
+    // The server of a remote workspace; empty for a local one.
+    in property <string> remote-host;
+    callback stop-agent();
     callback save(data: SettingsData);
     callback check-updates();
     callback install-update();
@@ -167,6 +170,17 @@ export component SettingsDialog inherits Modal {
                 ComboBox {
                     model: [@tr("System"), "English", "Čeština"];
                     current-index <=> root.data.language;
+                }
+            }
+            if root.remote-host != "": Field {
+                label: @tr("Server");
+                hint: @tr("The sessions of this workspace run on {} and keep running when RepoHive closes or the connection drops.", root.remote-host);
+                HorizontalLayout {
+                    alignment: start;
+                    Button {
+                        text: @tr("Stop the agent on {}…", root.remote-host);
+                        clicked => { root.stop-agent(); }
+                    }
                 }
             }
             Field {

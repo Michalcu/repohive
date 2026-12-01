@@ -68,4 +68,7 @@ assets = [
     ["../../packaging/icons/repohive.png", "usr/share/icons/hicolor/256x256/apps/", "644"],
     ["../../packaging/icons/repohive-48.png", "usr/share/icons/hicolor/48x48/apps/repohive.png", "644"],
     ["../../docs/THIRD-PARTY-LICENSES.html", "usr/share/doc/repohive/", "644"],
+    # Agents installed on servers RepoHive connects to (static Linux binaries).
+    ["../../target/agents/x86_64-unknown-linux-musl/repohive-agent", "usr/lib/repohive/agents/x86_64-unknown-linux-musl/", "755"],
+    ["../../target/agents/aarch64-unknown-linux-musl/repohive-agent", "usr/lib/repohive/agents/aarch64-unknown-linux-musl/", "755"],
 ]

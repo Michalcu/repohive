@@ -305,6 +305,10 @@ export component WorkspaceWindow inherits Window {
     in property <bool> update-available;
 
     in-out property <string> confirm-key;
+    // The server of a remote workspace; empty for a local one.
+    in property <string> remote-host;
+    in-out property <bool> confirm-stop;
+    callback stop-agent();
     in property <string> confirm-message;
 
     in-out property <string> message;
@@ -789,6 +793,22 @@ export component WorkspaceWindow inherits Window {
         install-update => { root.install-update(); }
         open-source => { root.open-source(); }
         open-licenses => { root.open-licenses(); }
+        remote-host: root.remote-host;
+        stop-agent => {
+            root.settings-visible = false;
+            root.confirm-stop = true;
+        }
         dismissed => { root.settings-visible = false; }
+    }
+
+    if root.confirm-stop: ConfirmDialog {
+        title: @tr("Stop the agent");
+        message: @tr("Stop the RepoHive agent on {}? Every session it runs there ends and the windows of its workspaces close. The conversations stay and resume when you open the workspace again.", root.remote-host);
+        confirm-text: @tr("Stop agent");
+        dismissed => { root.confirm-stop = false; }
+        confirmed => {
+            root.confirm-stop = false;
+            root.stop-agent();
+        }
     }
 }

@@ -42,6 +42,12 @@ repositories at once. It works just as well with a single repository or a folder
   deleted as a tree per repository, and the recent commits of a repository with a branch graph
   (HEAD by default, any local or remote branch on request; repositories can be searched by
   name or path).
+- **Workspaces on other computers.** Connect to a Linux server over SSH (your
+  `~/.ssh/config`, keys and ssh-agent apply), choose a folder there and work as if it were
+  local: Claude Code and git run on the server. Sessions keep running when the connection
+  drops, and you can reconnect from another computer. The server needs no root, no open port
+  and no internet access; RepoHive installs a small agent there itself. See
+  [docs/remote.md](docs/remote.md).
 - One window per workspace, colored so you can tell windows apart. English and Czech UI.
 
 ### Screenshots

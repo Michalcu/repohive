@@ -34,3 +34,25 @@ jobs:
 
       - name: Checks
         run: scripts/ci.sh --windows
+
+  # The agent runs on servers; ARM64 ones are checked on real hardware.
+  agent-arm64:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-musl
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Agent tests
+        run: cargo test -p protocol -p agent
+
+      - name: Static build
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
+        run: |
+          cargo build --release -p agent --target aarch64-unknown-linux-musl
+          target/aarch64-unknown-linux-musl/release/repohive-agent version

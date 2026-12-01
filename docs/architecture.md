@@ -9,6 +9,8 @@ crates/domain           types and rules without I/O: sessions, git status parsin
 crates/infrastructure   files, processes and network: configuration, pseudo-terminals,
                         terminal emulation, git, Claude Code transcripts, hook server, updates
 crates/desktop          the Slint UI and the glue (binary `repohive`)
+crates/protocol         messages between the app and its agent on another computer
+crates/agent            `repohive-agent`, which runs sessions on another computer
 crates/release-tool     signs and publishes updates
 scripts/                packaging, releasing, checks, test workspace, fake claude
 packaging/              .desktop file, icons, Windows installer, update server
@@ -59,6 +61,28 @@ which is how the wheel speed setting works; `CLAUDE_CODE_SCROLL_SPEED` is fixed 
   `<id>/subagents/*.jsonl`.
 - When Claude Code switches a session to a new ID (`/clear`, a fork), the hook payload carries
   the new ID and the tree item follows it.
+
+## Remote workspaces
+
+See [remote.md](remote.md) for what the user sees and the security measures. In code:
+
+- `infrastructure::remote::ssh` builds the `ssh` command lines, installs the agent
+  (probe, upload, SHA-256 check) and returns the command that connects.
+- `infrastructure::remote::client::RemoteClient` speaks the protocol: requests with callbacks
+  run on its reader thread, so that an attach registers its mirror before the snapshot
+  arrives; events go to a handler.
+- `infrastructure::terminal::Terminal::mirror` is a terminal whose screen is fed by the
+  agent (`restore` with a snapshot, then `feed` with output) and whose input goes back to it.
+  Answers to terminal queries come only from the agent's emulator.
+- `infrastructure::snapshot` turns an emulator's grid and modes into bytes and back.
+- `desktop::host::Host` is what a workspace window asks for the overview, diffs, commits,
+  transcripts and titles: computed here for a local workspace, by the agent for a remote one.
+- `desktop::remote` keeps one connection per host, routes agent events to windows and
+  reconnects.
+- `agent::daemon` owns terminals and clients. Each client has a bounded queue; a client that
+  falls behind gets a fresh snapshot instead of the output it missed.
+- `agent::workspaces` keeps session trees and states (`domain::tracker`, shared with local
+  workspaces) and answers git and transcript requests on threads of their own.
 
 ## Attention
 

@@ -1,0 +1,86 @@
+# Workspaces on other computers
+
+RepoHive can open a folder on another computer over SSH, the way VS Code Remote-SSH does.
+Claude Code, git and the transcripts stay on that computer; RepoHive shows them. Sessions
+keep running when the connection drops or the laptop sleeps, and you can reconnect from
+another computer.
+
+## Connecting
+
+1. On the home window choose **Connect to server…**.
+2. Enter a host: a name from `~/.ssh/config`, `user@server` or `server:2222`. Hosts from
+   your SSH configuration are offered as buttons.
+3. RepoHive installs its agent on the server (first time, or after an update), starts it and
+   lists your home folder there. Choose a folder and **Open this folder**.
+
+The workspace opens in its own window and appears on the home window as
+`ssh://host/path`; clicking it later reconnects.
+
+Requirements on the server:
+
+- Linux on x86_64 or ARM64 (Windows and macOS servers are planned).
+- `git`, and Claude Code (`claude`) on the PATH of your login shell, logged in once
+  (`claude` then `/login`; the login link opens in your local browser when you click it in
+  the terminal).
+- Nothing else: no root, no internet access, no open ports. The agent is a static binary of
+  a few megabytes.
+
+## How it works
+
+```
+ RepoHive (your computer)                     server (your user)
+ ┌───────────────────────┐   ssh -T host     ┌──────────────────────────────┐
+ │ workspace window      │ repohive-agent    │ repohive-agent connect       │
+ │  terminal mirrors     │◄══ stdio ═══════► │   passes bytes to the socket │
+ │  git overview, tree   │  framed protocol  │          │ Unix socket 0600  │
+ └───────────────────────┘                   │          ▼                   │
+                                             │ repohive-agent daemon        │
+                                             │  terminals (PTY + emulator)  │
+                                             │  session state from hooks    │
+                                             │  git, transcripts            │
+                                             └──────────────────────────────┘
+```
+
+- RepoHive runs the system `ssh` client, so your `~/.ssh/config`, keys, `ssh-agent`,
+  `ProxyJump` and `known_hosts` apply. One connection per host is shared by all windows.
+- The agent is installed in `~/.local/share/repohive-agent/<version>-<os>-<arch>/` and
+  checked by SHA-256 on every connection; it is uploaded only when missing or different.
+- `repohive-agent connect` starts the **daemon** if none runs. The daemon owns the
+  terminals, so they outlive the connection. It ends after 30 minutes without terminals
+  and clients.
+- When the connection drops, the windows say so and RepoHive reconnects after 2, 4, 8 … 60
+  seconds. On reconnecting, each terminal gets a snapshot of its screen and continues
+  from there.
+- The session tree and session states are kept by the agent
+  (`~/.local/state/repohive-agent/<host name>/`), so another computer sees the same.
+
+## Security
+
+- **SSH is the only transport.** The agent never listens on a network port. Its socket is
+  in a folder only your user can enter (0700, socket 0600), and the daemon refuses
+  connections from other users (`SO_PEERCRED`). Hooks of the sessions reach the agent
+  through that socket too.
+- **Host keys are never skipped.** An unknown key is shown in a dialog for you to accept or
+  refuse; RepoHive never passes `StrictHostKeyChecking=no`. Agent and X11 forwarding are
+  turned off for its connections, so a root user on the server cannot use your local
+  ssh-agent.
+- **Passwords are not stored.** Keys and `ssh-agent` are recommended. If ssh asks for a
+  password, passphrase or code, RepoHive shows the question in a small window (text from
+  the server is marked as such) and passes the answer to ssh only.
+- **The agent can do little.** It runs git only with `status`, `diff`, `rev-parse` and
+  `log` inside open workspaces, starts only the session command, and reads folders and
+  transcripts. There is no request to run a command or to write a file.
+- **What comes from the server is treated as untrusted.** Links in the terminal open only
+  as `http` or `https`, programs can put text on the clipboard but not read it, and
+  notification text is escaped.
+
+If `systemd-logind` on the server ends a user's processes at logout
+(`KillUserProcesses=yes`), sessions end with the connection; `loginctl enable-linger` keeps
+them running.
+
+## Limits
+
+- Servers: Linux x86_64 and ARM64 for now.
+- The session command and its arguments come from Settings and are the same for every
+  host.
+- A terminal shown on two computers at once takes the size of the one that last resized it.

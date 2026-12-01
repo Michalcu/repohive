@@ -139,7 +139,7 @@ export component HomeWindow inherits Window {
                                     overflow: elide;
                                 }
                                 Text {
-                                    text: @tr("{n} session" | "{n} sessions" % card.session-count)
+                                    text: (card.session-count >= 0 ? @tr("{n} session" | "{n} sessions" % card.session-count) : @tr("on a server"))
                                         + (card.working > 0 ? " · " + @tr("{} working", card.working) : "")
                                         + (card.waiting > 0 ? " · " + @tr("{} waiting", card.waiting) : "")
                                         + (card.done > 0 ? " · " + @tr("{} finished", card.done) : "")

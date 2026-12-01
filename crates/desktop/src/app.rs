@@ -474,11 +474,17 @@ impl App {
                         }
                     }
                 } else {
-                    card.missing = crate::remote::parse_remote_uri(&known.path).is_none()
-                        && !Path::new(&known.path).is_dir();
-                    card.session_count = SessionStore::open(&self.paths.workspace_dir(&id))
-                        .tree()
-                        .len() as i32;
+                    let remote = crate::remote::parse_remote_uri(&known.path).is_some();
+                    card.missing = !remote && !Path::new(&known.path).is_dir();
+                    // The tree of a remote workspace is on its server: unknown
+                    // until it is opened.
+                    card.session_count = if remote {
+                        -1
+                    } else {
+                        SessionStore::open(&self.paths.workspace_dir(&id))
+                            .tree()
+                            .len() as i32
+                    };
                 }
                 card
             })

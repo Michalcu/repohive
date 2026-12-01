@@ -45,6 +45,11 @@ def files(binary):
         ("usr/share/icons/hicolor/256x256/apps/repohive.png", os.path.join(pkg, "icons", "repohive.png"), 0o644),
         ("usr/share/icons/hicolor/48x48/apps/repohive.png", os.path.join(pkg, "icons", "repohive-48.png"), 0o644),
         ("usr/share/licenses/repohive/LICENSE", os.path.join(ROOT, "LICENSE"), 0o644),
+        *[
+            (f"usr/lib/repohive/agents/{target}/repohive-agent",
+             os.path.join(ROOT, "target", "agents", target, "repohive-agent"), 0o755)
+            for target in ("x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl")
+        ],
         ("usr/share/licenses/repohive/THIRD-PARTY-LICENSES.html",
          os.path.join(ROOT, "docs", "THIRD-PARTY-LICENSES.html"), 0o644),
     ]

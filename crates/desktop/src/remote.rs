@@ -13,6 +13,7 @@ use infrastructure::remote::client::{ConnectionEvent, RemoteClient};
 use infrastructure::remote::ssh::{self, SshOptions, SshTarget, Stage};
 use infrastructure::store::KnownWorkspace;
 use protocol::{Event, Request, Response, WorkspaceInfo};
+use slint::ComponentHandle;
 
 use crate::app::{App, post};
 use crate::workspace::Workspace;
@@ -265,6 +266,35 @@ impl App {
                     self.schedule_reconnect(host.to_owned());
                 }
             }
+        }
+    }
+
+    /// Ends the agent on `host` with every session it runs; the windows of
+    /// its workspaces close.
+    pub fn stop_agent(self: &Rc<Self>, host: String) {
+        let Some(client) = self.remotes.borrow().clients.get(&host).cloned() else {
+            return;
+        };
+        let closing = client.clone();
+        client.request(Request::Shutdown, move |_| {
+            closing.close();
+            post(move |app| app.close_remote_windows(&host));
+        });
+    }
+
+    fn close_remote_windows(self: &Rc<Self>, host: &str) {
+        {
+            let mut remotes = self.remotes.borrow_mut();
+            remotes.clients.remove(host);
+            remotes.retries.remove(host);
+        }
+        // The home window first: closing the last window ends the app.
+        self.show_home();
+        for window in self.remote_windows(host) {
+            let id = window.id.clone();
+            let _ = window.window().hide();
+            window.kill_all();
+            self.workspace_closed(&id);
         }
     }
 

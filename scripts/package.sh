@@ -26,7 +26,23 @@ dist="dist/$version"
 mkdir -p "$dist"
 echo "RepoHive $version -> $dist"
 
+# The agents RepoHive installs on servers it connects to: static Linux
+# binaries, linked by rust-lld (no C toolchain for the targets needed).
+agent_targets=(x86_64-unknown-linux-musl aarch64-unknown-linux-musl)
+agents_built=0
+build_agents() {
+    [[ $agents_built == 1 ]] && return
+    step "Remote agents (${agent_targets[*]})"
+    for target in "${agent_targets[@]}"; do
+        local variable="CARGO_TARGET_$(echo "$target" | tr 'a-z-' 'A-Z_')_LINKER"
+        env "$variable=rust-lld" cargo build --release -p agent --target "$target"
+        install -Dm755 "target/$target/release/repohive-agent" "target/agents/$target/repohive-agent"
+    done
+    agents_built=1
+}
+
 package_linux() {
+    build_agents
     step "Release build (Linux)"
     cargo build --release -p desktop
 
@@ -52,6 +68,9 @@ package_linux() {
         install -Dm644 packaging/linux/repohive.desktop "$appdir/usr/share/applications/repohive.desktop"
         install -Dm644 packaging/icons/repohive.png "$appdir/usr/share/icons/hicolor/256x256/apps/repohive.png"
         install -Dm644 docs/THIRD-PARTY-LICENSES.html "$appdir/usr/share/doc/repohive/THIRD-PARTY-LICENSES.html"
+        for target in "${agent_targets[@]}"; do
+            install -Dm755 "target/agents/$target/repohive-agent" "$appdir/usr/lib/repohive/agents/$target/repohive-agent"
+        done
         cp packaging/linux/repohive.desktop packaging/icons/repohive.png "$appdir/"
         ln -s usr/bin/repohive "$appdir/AppRun"
         # Without FUSE (containers, CI) appimagetool runs extracted.
@@ -67,6 +86,7 @@ package_windows() {
         warn "mingw-w64 is missing (sudo apt install mingw-w64); Windows build skipped"
         return
     fi
+    build_agents
     step "Release build (Windows, cross-compiled)"
     cargo build --release -p desktop --target x86_64-pc-windows-gnu
     local exe=target/x86_64-pc-windows-gnu/release/repohive.exe
@@ -79,6 +99,8 @@ with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
     z.write(exe, "RepoHive/repohive.exe")
     z.write("LICENSE", "RepoHive/LICENSE.txt")
     z.write("docs/THIRD-PARTY-LICENSES.html", "RepoHive/THIRD-PARTY-LICENSES.html")
+    for target in ("x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"):
+        z.write(f"target/agents/{target}/repohive-agent", f"RepoHive/agents/{target}/repohive-agent")
 PY
 
     if have makensis; then

@@ -1,0 +1,41 @@
+# Security
+
+## Reporting a vulnerability
+
+Please report security problems privately through GitHub:
+**Security → Report a vulnerability** on the repository page. Do not open a public issue.
+You will get an answer within a week.
+
+## What RepoHive protects
+
+RepoHive runs Claude Code sessions in terminals and reads git repositories and Claude Code
+transcripts. It is built so that:
+
+- **Git is never changed.** Only `status`, `diff`, `rev-parse` and `log` run, with
+  `GIT_OPTIONAL_LOCKS=0`; a test enforces the list.
+- **Nothing is written into workspaces.** Hooks reach Claude Code through a settings file in
+  the app's own data folder.
+- **Local hooks** go to an HTTP server on `127.0.0.1` with a random port and a random token
+  in the path.
+- **Updates** are signed (Ed25519) and every package is checked by SHA-256 before it is
+  installed.
+- **Terminal output is untrusted**: only `http(s)` links open, programs cannot read the
+  clipboard, notification text is escaped.
+
+## Remote workspaces
+
+Workspaces on other computers are reached over the system's OpenSSH client; see
+[docs/remote.md](docs/remote.md#security). In short:
+
+| Threat | Measure |
+|---|---|
+| Other users on a shared server | The agent listens on no network port; its socket is in a 0700 folder, 0600, and peers with another user ID are refused. Hooks use the same socket. |
+| A compromised server attacking your computer | Agent and X11 forwarding are off; links open only as `http(s)`; the clipboard cannot be read; text from the server is never run or interpreted as markup; protocol frames are size-limited and versioned. |
+| A machine in the middle | Host keys are checked as configured in SSH; unknown keys need your confirmation. |
+| A tampered or broken agent upload | The agent ships inside the signed packages and is checked by SHA-256 after upload; its folders must belong to the user and not be writable by others. |
+| Leaked passwords | None are stored; ssh asks through a dialog and only ssh gets the answer. |
+
+The agent can only do what RepoHive needs: read-only git inside open workspaces, start the
+session command, read folders and transcripts. It has no request to run arbitrary commands
+or write files. Anyone with SSH access to your account has a shell anyway; these limits keep
+mistakes in the app from changing anything.
