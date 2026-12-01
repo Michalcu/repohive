@@ -33,10 +33,11 @@ agents_built=0
 build_agents() {
     [[ $agents_built == 1 ]] && return
     step "Remote agents (${agent_targets[*]})"
-    for target in "${agent_targets[@]}"; do
-        local variable="CARGO_TARGET_$(echo "$target" | tr 'a-z-' 'A-Z_')_LINKER"
-        env "$variable=rust-lld" cargo build --release -p agent --target "$target"
-        install -Dm755 "target/$target/release/repohive-agent" "target/agents/$target/repohive-agent"
+    local agent
+    for agent in "${agent_targets[@]}"; do
+        local variable="CARGO_TARGET_$(echo "$agent" | tr 'a-z-' 'A-Z_')_LINKER"
+        env "$variable=rust-lld" cargo build --release -p agent --target "$agent"
+        install -Dm755 "target/$agent/release/repohive-agent" "target/agents/$agent/repohive-agent"
     done
     agents_built=1
 }
@@ -68,8 +69,9 @@ package_linux() {
         install -Dm644 packaging/linux/repohive.desktop "$appdir/usr/share/applications/repohive.desktop"
         install -Dm644 packaging/icons/repohive.png "$appdir/usr/share/icons/hicolor/256x256/apps/repohive.png"
         install -Dm644 docs/THIRD-PARTY-LICENSES.html "$appdir/usr/share/doc/repohive/THIRD-PARTY-LICENSES.html"
-        for target in "${agent_targets[@]}"; do
-            install -Dm755 "target/agents/$target/repohive-agent" "$appdir/usr/lib/repohive/agents/$target/repohive-agent"
+        local agent
+        for agent in "${agent_targets[@]}"; do
+            install -Dm755 "target/agents/$agent/repohive-agent" "$appdir/usr/lib/repohive/agents/$agent/repohive-agent"
         done
         cp packaging/linux/repohive.desktop packaging/icons/repohive.png "$appdir/"
         ln -s usr/bin/repohive "$appdir/AppRun"
