@@ -8,7 +8,7 @@ repository.workspace = true
 [features]
 default = ["updates"]
 # Signed updates over HTTPS; the agent on a remote computer does without.
-updates = ["dep:base64", "dep:ed25519-dalek", "dep:sha2", "ureq/rustls", "ureq/gzip"]
+updates = ["dep:base64", "dep:ed25519-dalek", "ureq/rustls", "ureq/gzip"]
 
 [dependencies]
 alacritty_terminal.workspace = true
@@ -20,9 +20,10 @@ ed25519-dalek = { workspace = true, optional = true }
 globset.workspace = true
 portable-pty.workspace = true
 postcard.workspace = true
+protocol.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sha2 = { workspace = true, optional = true }
+sha2.workspace = true
 thiserror.workspace = true
 tiny_http.workspace = true
 tracing.workspace = true

@@ -2683,6 +2683,7 @@ dependencies = [
  "globset",
  "portable-pty",
  "postcard",
+ "protocol",
  "serde",
  "serde_json",
  "sha2",

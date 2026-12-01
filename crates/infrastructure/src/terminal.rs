@@ -56,11 +56,12 @@ impl Dimensions for GridSize {
 type SharedWriter = Arc<Mutex<Box<dyn Write + Send>>>;
 
 /// Passes requests of the emulator on: answers to queries go back to the
-/// program, clipboard requests to the listener.
+/// program, clipboard requests to the listener. A mirror of a terminal on
+/// another computer has no writer: the emulator there answers the program.
 #[derive(Clone)]
 pub struct Proxy {
     key: Arc<str>,
-    writer: SharedWriter,
+    writer: Option<SharedWriter>,
     listener: Arc<dyn TerminalListener>,
 }
 
@@ -68,7 +69,9 @@ impl EventListener for Proxy {
     fn send_event(&self, event: Event) {
         match event {
             Event::PtyWrite(text) => {
-                if let Ok(mut writer) = self.writer.lock() {
+                if let Some(writer) = &self.writer
+                    && let Ok(mut writer) = writer.lock()
+                {
                     let _ = writer.write_all(text.as_bytes());
                     let _ = writer.flush();
                 }
@@ -81,12 +84,33 @@ impl EventListener for Proxy {
 
 pub type Screen = Term<Proxy>;
 
-/// A running terminal. Dropping it does not end the process; call `kill`.
+/// Where the input of a mirrored terminal goes: the agent that runs it.
+pub trait RemoteLink: Send + Sync + 'static {
+    fn write(&self, data: &[u8]) -> std::io::Result<()>;
+    fn resize(&self, size: GridSize);
+    fn kill(&self);
+}
+
+enum Backing {
+    Pty {
+        writer: SharedWriter,
+        master: Mutex<Box<dyn MasterPty + Send>>,
+        killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
+    },
+    /// The process runs on another computer; output arrives through `feed`.
+    Mirror {
+        link: Arc<dyn RemoteLink>,
+        parser: Box<Mutex<Processor>>,
+        key: Arc<str>,
+        listener: Arc<dyn TerminalListener>,
+    },
+}
+
+/// A running terminal: a process on a pseudo-terminal here, or the mirror of
+/// one on another computer. Dropping it does not end the process; call `kill`.
 pub struct Terminal {
     screen: Arc<Mutex<Screen>>,
-    writer: SharedWriter,
-    master: Mutex<Box<dyn MasterPty + Send>>,
-    killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
+    backing: Backing,
     last_output: Arc<Mutex<Instant>>,
     size: Mutex<GridSize>,
 }
@@ -115,7 +139,7 @@ impl Terminal {
         let key: Arc<str> = Arc::from(key);
         let proxy = Proxy {
             key: key.clone(),
-            writer: writer.clone(),
+            writer: Some(writer.clone()),
             listener: listener.clone(),
         };
         let config = Config {
@@ -146,12 +170,90 @@ impl Terminal {
 
         Ok(Self {
             screen,
-            writer,
-            master: Mutex::new(pair.master),
-            killer: Mutex::new(killer),
+            backing: Backing::Pty {
+                writer,
+                master: Mutex::new(pair.master),
+                killer: Mutex::new(killer),
+            },
             last_output,
             size: Mutex::new(size),
         })
+    }
+
+    /// The mirror of a terminal that runs on another computer. It shows
+    /// nothing until the first snapshot arrives through `restore`.
+    pub fn mirror(
+        key: &str,
+        size: GridSize,
+        link: Arc<dyn RemoteLink>,
+        listener: Arc<dyn TerminalListener>,
+    ) -> Self {
+        let key: Arc<str> = Arc::from(key);
+        let proxy = Proxy {
+            key: key.clone(),
+            writer: None,
+            listener: listener.clone(),
+        };
+        let config = Config {
+            scrolling_history: SCROLLBACK_LINES,
+            ..Config::default()
+        };
+        Self {
+            screen: Arc::new(Mutex::new(Term::new(config, &size, proxy))),
+            backing: Backing::Mirror {
+                link,
+                parser: Box::new(Mutex::new(Processor::new())),
+                key,
+                listener,
+            },
+            last_output: Arc::new(Mutex::new(Instant::now())),
+            size: Mutex::new(size),
+        }
+    }
+
+    /// Output of the remote process, in order, after the last snapshot.
+    pub fn feed(&self, data: &[u8]) {
+        let Backing::Mirror {
+            parser,
+            key,
+            listener,
+            ..
+        } = &self.backing
+        else {
+            return;
+        };
+        {
+            let mut screen = self.screen.lock().expect("screen poisoned");
+            parser
+                .lock()
+                .expect("parser poisoned")
+                .advance(&mut *screen, data);
+        }
+        *self.last_output.lock().expect("last output poisoned") = Instant::now();
+        listener.output(key);
+    }
+
+    /// Replaces the screen with a snapshot from the agent.
+    pub fn restore(&self, snapshot: crate::snapshot::ScreenSnapshot) {
+        let Backing::Mirror {
+            parser,
+            key,
+            listener,
+            ..
+        } = &self.backing
+        else {
+            return;
+        };
+        {
+            let mut screen = self.screen.lock().expect("screen poisoned");
+            *parser.lock().expect("parser poisoned") = Processor::new();
+            snapshot.apply(&mut screen);
+        }
+        listener.output(key);
+    }
+
+    pub fn is_mirror(&self) -> bool {
+        matches!(self.backing, Backing::Mirror { .. })
     }
 
     /// The emulated screen; lock it only briefly.
@@ -160,9 +262,14 @@ impl Terminal {
     }
 
     pub fn write(&self, data: &[u8]) -> std::io::Result<()> {
-        let mut writer = self.writer.lock().expect("pty writer poisoned");
-        writer.write_all(data)?;
-        writer.flush()
+        match &self.backing {
+            Backing::Pty { writer, .. } => {
+                let mut writer = writer.lock().expect("pty writer poisoned");
+                writer.write_all(data)?;
+                writer.flush()
+            }
+            Backing::Mirror { link, .. } => link.write(data),
+        }
     }
 
     pub fn resize(&self, size: GridSize) {
@@ -177,12 +284,19 @@ impl Terminal {
             }
             *current = size;
         }
-        self.screen.lock().expect("screen poisoned").resize(size);
-        let _ = self
-            .master
-            .lock()
-            .expect("master poisoned")
-            .resize(pty_size(size));
+        match &self.backing {
+            Backing::Pty { master, .. } => {
+                self.screen.lock().expect("screen poisoned").resize(size);
+                let _ = master
+                    .lock()
+                    .expect("master poisoned")
+                    .resize(pty_size(size));
+            }
+            // The agent resizes its screen and the next snapshot or output
+            // brings the result; resizing the mirror here would let the two
+            // drift apart.
+            Backing::Mirror { link, .. } => link.resize(size),
+        }
     }
 
     pub fn size(&self) -> GridSize {
@@ -195,7 +309,12 @@ impl Terminal {
     }
 
     pub fn kill(&self) {
-        let _ = self.killer.lock().expect("killer poisoned").kill();
+        match &self.backing {
+            Backing::Pty { killer, .. } => {
+                let _ = killer.lock().expect("killer poisoned").kill();
+            }
+            Backing::Mirror { link, .. } => link.kill(),
+        }
     }
 }
 

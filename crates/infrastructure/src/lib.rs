@@ -5,6 +5,7 @@ pub mod claude;
 pub mod git;
 pub mod paths;
 pub mod pty;
+pub mod remote;
 pub mod snapshot;
 pub mod store;
 pub mod terminal;
