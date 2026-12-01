@@ -36,14 +36,15 @@ struct Connection {
     mirrors: HashMap<u32, Mirror>,
     parsers: HashMap<u32, Processor>,
     skipped: String,
+    events: Vec<protocol::Event>,
 }
 
-fn state_dir() -> std::path::PathBuf {
-    std::env::temp_dir().join(format!("rh-agent-it-{}", std::process::id()))
+fn state_dir(test: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("rh-agent-it-{test}-{}", std::process::id()))
 }
 
 impl Connection {
-    fn open(banner: bool) -> Connection {
+    fn open(banner: bool, state: &std::path::Path, env: &[(&str, &str)]) -> Connection {
         let nonce = format!("n{}", std::process::id());
         let mut command = match std::env::var("REPOHIVE_AGENT_SSH") {
             Ok(remote) => {
@@ -66,7 +67,8 @@ impl Connection {
                 command
                     .arg("-c")
                     .arg(format!("{echo}exec '{agent}' connect --nonce {nonce}"))
-                    .env("XDG_STATE_HOME", state_dir());
+                    .env("XDG_STATE_HOME", state)
+                    .envs(env.iter().copied());
                 command
             }
         };
@@ -107,6 +109,7 @@ impl Connection {
             mirrors: HashMap::new(),
             parsers: HashMap::new(),
             skipped,
+            events: Vec::new(),
         }
     }
 
@@ -150,13 +153,13 @@ impl Connection {
                 .frames
                 .recv_timeout(deadline.saturating_duration_since(Instant::now()))
                 .expect("an answer in time");
-            if let Some(AgentMessage::Response {
-                id: answered,
-                result,
-            }) = self.apply(frame)
-                && answered == id
-            {
-                return result;
+            match self.apply(frame) {
+                Some(AgentMessage::Response {
+                    id: answered,
+                    result,
+                }) if answered == id => return result,
+                Some(AgentMessage::Event { event }) => self.events.push(event),
+                _ => {}
             }
         }
     }
@@ -184,9 +187,13 @@ impl Connection {
             let left = deadline.saturating_duration_since(Instant::now());
             match self.frames.recv_timeout(left) {
                 Ok(frame) => {
-                    self.apply(frame);
+                    if let Some(AgentMessage::Event { event }) = self.apply(frame) {
+                        self.events.push(event);
+                    }
                     while let Ok(frame) = self.frames.try_recv() {
-                        self.apply(frame);
+                        if let Some(AgentMessage::Event { event }) = self.apply(frame) {
+                            self.events.push(event);
+                        }
                     }
                 }
                 Err(_) => panic!(
@@ -196,6 +203,29 @@ impl Connection {
                         .map(|m| lines(m).join("\n"))
                         .unwrap_or_default()
                 ),
+            }
+        }
+    }
+
+    /// Reads until an event matches; returns it.
+    fn wait_event(
+        &mut self,
+        what: &str,
+        matches: impl Fn(&protocol::Event) -> bool,
+    ) -> protocol::Event {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            if let Some(index) = self.events.iter().position(&matches) {
+                return self.events.remove(index);
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.frames.recv_timeout(left) {
+                Ok(frame) => {
+                    if let Some(AgentMessage::Event { event }) = self.apply(frame) {
+                        self.events.push(event);
+                    }
+                }
+                Err(_) => panic!("no event: {what}; got {:?}", self.events),
             }
         }
     }
@@ -227,10 +257,11 @@ fn attach(connection: &mut Connection, key: &str) -> u32 {
 
 #[test]
 fn terminals_outlive_connections() {
-    let _ = std::fs::remove_dir_all(state_dir());
+    let state = state_dir("terminals");
+    let _ = std::fs::remove_dir_all(&state);
     let key = format!("it-{}", std::process::id());
 
-    let mut first = Connection::open(true);
+    let mut first = Connection::open(true, &state, &[]);
     if std::env::var("REPOHIVE_AGENT_SSH").is_err() {
         assert!(
             first.skipped.contains("Welcome!"),
@@ -275,7 +306,7 @@ fn terminals_outlive_connections() {
     first.close();
     std::thread::sleep(Duration::from_secs(2));
 
-    let mut second = Connection::open(false);
+    let mut second = Connection::open(false, &state, &[]);
     let Ok(Response::Terminals { terminals }) = second.request(Request::ListTerminals) else {
         panic!("no terminals");
     };
@@ -308,5 +339,178 @@ fn terminals_outlive_connections() {
     );
     assert_eq!(second.request(Request::Shutdown), Ok(Response::Done));
     second.close();
-    let _ = std::fs::remove_dir_all(state_dir());
+    let _ = std::fs::remove_dir_all(&state);
+}
+
+fn git(dir: &std::path::Path, args: &[&str]) {
+    let status = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_AUTHOR_NAME", "t")
+        .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
+        .env("GIT_COMMITTER_NAME", "t")
+        .env("GIT_COMMITTER_EMAIL", "t@example.invalid")
+        .stdout(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.success(), "git {args:?}");
+}
+
+fn session_status(event: &protocol::Event, key: &str) -> Option<domain::session::Status> {
+    match event {
+        protocol::Event::Session { key: k, state, .. } if k == key => Some(state.shown_status()),
+        _ => None,
+    }
+}
+
+/// A workspace served by the agent: tree, a Claude Code session (the fake
+/// one) with its hooks and status line, git and transcripts.
+#[test]
+fn workspace_sessions_report_their_state() {
+    use domain::session::Status;
+    if std::env::var("REPOHIVE_AGENT_SSH").is_ok() {
+        return; // needs the local fake claude
+    }
+    let state = state_dir("workspace");
+    let _ = std::fs::remove_dir_all(&state);
+    let root = state.join("project");
+    let claude_config = state.join("claude");
+    std::fs::create_dir_all(&root).unwrap();
+    git(&root, &["init", "-q", "-b", "main"]);
+    std::fs::write(root.join("a.txt"), "one\n").unwrap();
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-q", "-m", "first"]);
+    std::fs::write(root.join("a.txt"), "one\ntwo\n").unwrap();
+
+    let config = claude_config.to_str().unwrap();
+    let mut connection = Connection::open(false, &state, &[("CLAUDE_CONFIG_DIR", config)]);
+    let Ok(Response::Workspace(workspace)) = connection.request(Request::OpenWorkspace {
+        path: root.to_string_lossy().into_owned(),
+    }) else {
+        panic!("not opened");
+    };
+    assert!(workspace.tree.is_empty() && workspace.sessions.is_empty());
+    let tree = r#"{"tree":[]}"#.to_owned();
+    let save = Request::SaveTree {
+        workspace: workspace.id.clone(),
+        tree: tree.clone(),
+    };
+    assert_eq!(connection.request(save), Ok(Response::Done));
+
+    let key = "0b6c4a1e-9f3d-4e2a-8c7b-1d2e3f4a5b6c".to_owned();
+    let claude_id = "5e1f7c2a-3b4d-4c6e-9f8a-7b6c5d4e3f2a".to_owned();
+    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/fake-claude.sh");
+    let start = Request::StartSession(protocol::StartSession {
+        workspace: workspace.id.clone(),
+        key: key.clone(),
+        claude_id: claude_id.clone(),
+        command: fake.into(),
+        extra_args: Vec::new(),
+        cols: 80,
+        rows: 24,
+    });
+    assert_eq!(connection.request(start), Ok(Response::Done));
+    connection.wait_event("started", |e| session_status(e, &key) == Some(Status::Idle));
+    let channel = attach(&mut connection, &key);
+    connection.wait_for_line(channel, ">");
+
+    // A turn: working, then at rest; nobody marked it seen, so it finished
+    // in the background.
+    connection.type_text(channel, "hello agent\r");
+    connection.wait_event("working", |e| {
+        session_status(e, &key) == Some(Status::Working)
+    });
+    connection.wait_event("done", |e| {
+        session_status(e, &key) == Some(Status::DoneInBackground)
+    });
+    connection.wait_event(
+        "hook",
+        |e| matches!(e, protocol::Event::Hook { event_name, .. } if event_name == "Stop"),
+    );
+    let seen = Request::Seen {
+        workspace: workspace.id.clone(),
+        key: key.clone(),
+    };
+    assert_eq!(connection.request(seen), Ok(Response::Done));
+    connection.wait_event("seen", |e| session_status(e, &key) == Some(Status::Idle));
+    connection.type_text(channel, "ask\r");
+    connection.wait_event("waiting", |e| {
+        session_status(e, &key) == Some(Status::NeedsInput)
+    });
+    connection.wait_event(
+        "status line",
+        |e| matches!(e, protocol::Event::Session { state, .. } if state.info.model == "Fake Model"),
+    );
+
+    // Git, next to the repositories.
+    let query = protocol::OverviewQuery {
+        workspace: workspace.id.clone(),
+        depth: 3,
+        skip_dirs: Vec::new(),
+        show_ignored: false,
+        ignored_excludes: Vec::new(),
+        sessions: vec![(key.clone(), claude_id.clone())],
+    };
+    let Ok(Response::Json { value }) = connection.request(Request::Overview(query)) else {
+        panic!("no overview");
+    };
+    let overview: infrastructure::overview::Overview = serde_json::from_value(value).unwrap();
+    assert_eq!(overview.repos.len(), 1);
+    let repo = &overview.repos[0];
+    assert_eq!(repo.changes.len(), 1);
+    let repo_path = repo.repo.path.to_string_lossy().into_owned();
+    let Ok(Response::Json { value }) = connection.request(Request::Diff {
+        repo: repo_path.clone(),
+        change: repo.changes[0].change.clone(),
+        has_head: true,
+    }) else {
+        panic!("no diff");
+    };
+    let diff: infrastructure::git::DiffResult = serde_json::from_value(value).unwrap();
+    assert!(diff.lines.iter().any(|line| line.text.contains("two")));
+    let Ok(Response::Json { value }) = connection.request(Request::Log {
+        repo: repo_path,
+        branch: None,
+        has_upstream: false,
+    }) else {
+        panic!("no log");
+    };
+    let log: infrastructure::git::CommitLog = serde_json::from_value(value).unwrap();
+    assert_eq!(log.commits.len(), 1);
+    // Git only runs inside open workspaces.
+    let outside = Request::Branches { repo: "/".into() };
+    assert!(connection.request(outside).is_err());
+
+    // The transcript the fake claude wrote.
+    let transcripts = Request::Transcripts {
+        workspace: workspace.id.clone(),
+    };
+    let Ok(Response::Transcripts { items }) = connection.request(transcripts) else {
+        panic!("no transcripts");
+    };
+    assert!(items.iter().any(|item| item.id == claude_id), "{items:?}");
+    let Ok(Response::Title { title }) = connection.request(Request::Title {
+        workspace: workspace.id.clone(),
+        claude_id: claude_id.clone(),
+    }) else {
+        panic!("no title");
+    };
+    assert_eq!(title, "Hello agent");
+
+    // Reopening shows the tree and the state kept by the agent.
+    let Ok(Response::Workspace(again)) = connection.request(Request::OpenWorkspace {
+        path: root.to_string_lossy().into_owned(),
+    }) else {
+        panic!("not reopened");
+    };
+    assert_eq!(again.tree, tree);
+    assert_eq!(again.running, [key.clone()]);
+
+    connection.type_text(channel, "exit\r");
+    connection.wait_event("exited", |e| {
+        matches!(session_status(e, &key), Some(Status::Exited(_)))
+    });
+    assert_eq!(connection.request(Request::Shutdown), Ok(Response::Done));
+    connection.close();
+    let _ = std::fs::remove_dir_all(&state);
 }

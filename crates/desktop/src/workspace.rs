@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use domain::git::ChangeStatus;
 use domain::git::graph::{Anchor, GraphRow};
-use domain::session::{DEFAULT_NAME, Session, SessionInfo, Status, short_id, truncate};
+use domain::session::{DEFAULT_NAME, Session, Status, short_id, truncate};
 use domain::tracker::{HookKind, Tracker};
 use domain::workspace::{folder_name, initials};
 use infrastructure::claude::{self, HookEvent, StatusReport};
@@ -1198,14 +1198,7 @@ impl Workspace {
     }
 
     pub fn on_status(&self, report: StatusReport) {
-        let info = SessionInfo {
-            model: report.model.display_name.clone(),
-            effort: report.effort.level.clone(),
-            context_known: report.context_window.used_percentage.is_some(),
-            context_percent: report.context_window.used_percentage.unwrap_or(0.0),
-            context_size: report.context_window.context_window_size,
-            cost_usd: report.cost.total_cost_usd,
-        };
+        let info = report.info();
         let changed = self.tracker.borrow_mut().info(&report.key, info);
         if changed && self.active.borrow().as_deref() == Some(report.key.as_str()) {
             self.refresh_sessions();

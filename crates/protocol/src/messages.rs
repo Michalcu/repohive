@@ -1,6 +1,8 @@
 //! Control messages. Requests carry an ID that their response repeats;
 //! events come unasked.
 
+use domain::git::FileChange;
+use domain::tracker::SessionState;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -53,6 +55,114 @@ pub enum Request {
     ListTerminals,
     /// Ends the agent and every terminal it runs.
     Shutdown,
+
+    /// Opens a workspace (a folder) and sends its events to this client from
+    /// now on.
+    OpenWorkspace {
+        path: String,
+    },
+    /// Replaces the session tree (the JSON document of the tree); other
+    /// clients that show the workspace get it as an event.
+    SaveTree {
+        workspace: String,
+        tree: String,
+    },
+    /// Starts Claude Code for a session, resuming its conversation when one
+    /// exists.
+    StartSession(StartSession),
+    /// The user looks at a session now.
+    Seen {
+        workspace: String,
+        key: String,
+    },
+    /// Ends a session's terminal and forgets its state.
+    RemoveSession {
+        workspace: String,
+        key: String,
+    },
+    /// The git overview of the workspace.
+    Overview(OverviewQuery),
+    /// The diff of a changed file.
+    Diff {
+        repo: String,
+        change: FileChange,
+        has_head: bool,
+    },
+    /// Recent commits of a branch (`None` for HEAD).
+    Log {
+        repo: String,
+        branch: Option<String>,
+        has_upstream: bool,
+    },
+    Branches {
+        repo: String,
+    },
+    /// Conversations of the workspace, newest first.
+    Transcripts {
+        workspace: String,
+    },
+    /// The title Claude Code gave a conversation.
+    Title {
+        workspace: String,
+        claude_id: String,
+    },
+
+    /// From a hook of a session (the agent's `hook` command).
+    Hook {
+        workspace: String,
+        key: String,
+        payload: String,
+    },
+    /// From the status line of a session.
+    StatusLine {
+        workspace: String,
+        key: String,
+        payload: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StartSession {
+    pub workspace: String,
+    pub key: String,
+    pub claude_id: String,
+    /// The command in the syntax of the user's login shell.
+    pub command: String,
+    pub extra_args: Vec<String>,
+    pub cols: u16,
+    pub rows: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OverviewQuery {
+    pub workspace: String,
+    pub depth: u32,
+    pub skip_dirs: Vec<String>,
+    pub show_ignored: bool,
+    pub ignored_excludes: Vec<String>,
+    /// Session key and Claude session ID of every item in the tree.
+    pub sessions: Vec<(String, String)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WorkspaceInfo {
+    pub id: String,
+    /// The folder with links resolved.
+    pub path: String,
+    /// The JSON document of the session tree; empty when there is none yet.
+    pub tree: String,
+    pub sessions: Vec<(String, SessionState)>,
+    /// Sessions whose terminal runs.
+    pub running: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TranscriptItem {
+    pub id: String,
+    pub title: String,
+    pub first_message: String,
+    /// Milliseconds since 1970.
+    pub modified: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -74,8 +184,24 @@ pub enum Response {
     Done,
     Hello(HostInfo),
     Dir(DirListing),
-    Attached { channel: u32 },
-    Terminals { terminals: Vec<TerminalInfo> },
+    Attached {
+        channel: u32,
+    },
+    Terminals {
+        terminals: Vec<TerminalInfo>,
+    },
+    Workspace(WorkspaceInfo),
+    Transcripts {
+        items: Vec<TranscriptItem>,
+    },
+    Title {
+        title: String,
+    },
+    /// A result whose type both sides know from the request: the overview,
+    /// a diff, a commit log or branches.
+    Json {
+        value: serde_json::Value,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -117,6 +243,24 @@ pub struct TerminalInfo {
 pub enum Event {
     /// A terminal's process ended.
     Exited { key: String, code: i32 },
+    /// The state of a session changed.
+    Session {
+        workspace: String,
+        key: String,
+        state: SessionState,
+    },
+    /// Another client changed the session tree.
+    Tree { workspace: String, tree: String },
+    /// A hook call, for what the client does beyond the state: following a
+    /// new conversation ID, refreshing after edits, picking up titles.
+    Hook {
+        workspace: String,
+        key: String,
+        event_name: String,
+        session_id: String,
+        agent_id: String,
+        tool_name: String,
+    },
 }
 
 #[cfg(test)]

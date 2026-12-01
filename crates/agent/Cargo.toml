@@ -12,9 +12,13 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
+domain.workspace = true
 infrastructure = { workspace = true, default-features = false }
 protocol.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

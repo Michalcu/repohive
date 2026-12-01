@@ -40,13 +40,18 @@ for k in sys.argv[2].split("."):
     d=d[int(k)] if k.isdigit() else d[k]
 print(d)' "$settings" "$1" 2>/dev/null; }
 
+# HTTP hooks (local sessions) or command hooks (sessions run by the agent).
 hook_url=$(json_get hooks.Stop.0.hooks.0.url)
+hook_command=$(json_get hooks.Stop.0.hooks.0.command)
 status_command=$(json_get statusLine.command)
 
 hook() { # event [extra json]
-    [[ -n "$hook_url" ]] || return 0
     local body="{\"hook_event_name\":\"$1\",\"session_id\":\"$session\"${2:-}}"
-    curl -s -m 2 -X POST -H 'Content-Type: application/json' --data "$body" "$hook_url" >/dev/null || true
+    if [[ -n "$hook_url" ]]; then
+        curl -s -m 2 -X POST -H 'Content-Type: application/json' --data "$body" "$hook_url" >/dev/null || true
+    elif [[ -n "$hook_command" ]]; then
+        printf '%s' "$body" | bash -c "$hook_command" >/dev/null 2>&1 || true
+    fi
 }
 
 status() {

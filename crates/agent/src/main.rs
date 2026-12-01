@@ -2,6 +2,8 @@
 //!
 //!   repohive-agent connect --nonce N   what the client runs over SSH
 //!   repohive-agent daemon              the long-running part (started by connect)
+//!   repohive-agent hook W K            a hook of a session (run by Claude Code)
+//!   repohive-agent statusline W K      the status line of a session
 //!   repohive-agent version
 
 #[cfg(unix)]
@@ -12,6 +14,10 @@ mod daemon;
 mod host;
 #[cfg(unix)]
 mod paths;
+#[cfg(unix)]
+mod report;
+#[cfg(unix)]
+mod workspaces;
 
 /// A line in the agent's log (its standard error, which `connect` points at
 /// the log file). Never terminal content.
@@ -37,6 +43,17 @@ fn main() {
         ["connect", "--nonce", nonce] => connect::run(nonce),
         #[cfg(unix)]
         ["daemon"] => daemon::run(),
+        // Claude Code runs these; they never fail and print nothing.
+        #[cfg(unix)]
+        ["hook", workspace, key] => {
+            report::run(report::Kind::Hook, workspace, key);
+            Ok(())
+        }
+        #[cfg(unix)]
+        ["statusline", workspace, key] => {
+            report::run(report::Kind::StatusLine, workspace, key);
+            Ok(())
+        }
         _ => {
             eprintln!("usage: repohive-agent connect --nonce N | daemon | version");
             std::process::exit(2);

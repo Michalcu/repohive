@@ -7,5 +7,6 @@ repository.workspace = true
 description = "Messages between RepoHive and its agent on another computer"
 
 [dependencies]
+domain.workspace = true
 serde.workspace = true
 serde_json.workspace = true

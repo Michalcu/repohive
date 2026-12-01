@@ -404,8 +404,7 @@ impl HookServer {
                         }
                         true
                     } else if let Some(key) = url.strip_prefix(&prefix_status) {
-                        if let Ok(mut report) = serde_json::from_slice::<StatusReport>(&body) {
-                            report.key = key.to_owned();
+                        if let Some(report) = parse_status(key, &body) {
                             on_status(report);
                         }
                         true
@@ -443,7 +442,8 @@ impl HookServer {
     }
 }
 
-fn parse_hook(key: &str, body: &[u8]) -> Option<HookEvent> {
+/// A hook call from its JSON body.
+pub fn parse_hook(key: &str, body: &[u8]) -> Option<HookEvent> {
     let value: Value = serde_json::from_slice(body).ok()?;
     let text = |name: &str| {
         value
@@ -482,6 +482,47 @@ pub fn session_settings(hook_url: &str, status_line_command: Option<&str>) -> Va
         settings["statusLine"] = json!({ "type": "command", "command": command, "padding": 0 });
     }
     settings
+}
+
+/// A status line report from its JSON body.
+pub fn parse_status(key: &str, body: &[u8]) -> Option<StatusReport> {
+    let mut report: StatusReport = serde_json::from_slice(body).ok()?;
+    report.key = key.to_owned();
+    Some(report)
+}
+
+/// The settings for a session run by the agent: hooks and the status line
+/// are commands that hand the JSON to the agent over its socket, so nothing
+/// listens on a network port.
+pub fn command_session_settings(hook_command: &str, status_line_command: &str) -> Value {
+    let hook = json!([{ "hooks": [{ "type": "command", "command": hook_command, "timeout": 5 }] }]);
+    let tool_hook = json!([{
+        "matcher": "*",
+        "hooks": [{ "type": "command", "command": hook_command, "timeout": 5 }]
+    }]);
+    json!({
+        "hooks": {
+            "UserPromptSubmit": hook,
+            "PreToolUse": tool_hook,
+            "PostToolUse": tool_hook,
+            "Stop": hook,
+            "Notification": hook,
+        },
+        "statusLine": { "type": "command", "command": status_line_command, "padding": 0 },
+    })
+}
+
+impl StatusReport {
+    pub fn info(&self) -> domain::session::SessionInfo {
+        domain::session::SessionInfo {
+            model: self.model.display_name.clone(),
+            effort: self.effort.level.clone(),
+            context_known: self.context_window.used_percentage.is_some(),
+            context_percent: self.context_window.used_percentage.unwrap_or(0.0),
+            context_size: self.context_window.context_window_size,
+            cost_usd: self.cost.total_cost_usd,
+        }
+    }
 }
 
 /// The status line mode of the app binary: passes the JSON Claude Code

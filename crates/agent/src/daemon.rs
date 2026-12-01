@@ -30,16 +30,18 @@ use protocol::{
 };
 
 use crate::paths::{AgentPaths, uid};
+use crate::workspaces::{Shared, WorkspaceEntry};
 use crate::{host, log};
+use infrastructure::claude::TranscriptIndex;
 
 /// Frames waiting for one client.
 const QUEUE_FRAMES: usize = 256;
 /// The agent ends after this long without terminals and clients.
 const IDLE_EXIT: Duration = Duration::from_secs(30 * 60);
 
-struct Entry {
-    terminal: Arc<Terminal>,
-    exit_code: Option<i32>,
+pub(crate) struct Entry {
+    pub(crate) terminal: Arc<Terminal>,
+    pub(crate) exit_code: Option<i32>,
 }
 
 struct Subscriber {
@@ -59,7 +61,9 @@ type Attachments = Arc<Mutex<HashMap<u32, Attachment>>>;
 
 pub struct Daemon {
     paths: AgentPaths,
-    terminals: Mutex<HashMap<String, Entry>>,
+    pub(crate) terminals: Mutex<HashMap<String, Entry>>,
+    pub(crate) workspaces: Mutex<HashMap<String, WorkspaceEntry>>,
+    shared: Arc<Shared>,
     /// Lock order: a terminal's screen, then this.
     subscribers: Mutex<HashMap<String, Vec<Subscriber>>>,
     clients: Mutex<HashMap<u64, SyncSender<Frame>>>,
@@ -94,9 +98,16 @@ pub fn run() -> anyhow::Result<()> {
     fs::set_permissions(&paths.socket, fs::Permissions::from_mode(0o600))?;
     log!("agent {} listening", env!("CARGO_PKG_VERSION"));
 
+    let shared = Arc::new(Shared {
+        claude_config: crate::workspaces::claude_config_dir(),
+        transcripts: Arc::new(TranscriptIndex::new()),
+        data_root: paths.dir.join("workspaces"),
+    });
     let daemon = Arc::new(Daemon {
         paths,
         terminals: Mutex::new(HashMap::new()),
+        workspaces: Mutex::new(HashMap::new()),
+        shared,
         subscribers: Mutex::new(HashMap::new()),
         clients: Mutex::new(HashMap::new()),
         next_client: AtomicU64::new(1),
@@ -124,7 +135,23 @@ pub fn run() -> anyhow::Result<()> {
 }
 
 impl Daemon {
-    fn touch(&self) {
+    pub(crate) fn shared(&self) -> Arc<Shared> {
+        self.shared.clone()
+    }
+
+    /// Sends an event to some clients, waiting while their queues are full.
+    pub(crate) fn send_event(&self, clients: &[u64], event: Event) {
+        let frame = Frame::control(&AgentMessage::Event { event });
+        let senders: Vec<SyncSender<Frame>> = {
+            let all = self.clients.lock().expect("clients poisoned");
+            clients.iter().filter_map(|c| all.get(c).cloned()).collect()
+        };
+        for sender in senders {
+            let _ = sender.send(frame.clone());
+        }
+    }
+
+    pub(crate) fn touch(&self) {
         *self.last_activity.lock().expect("activity poisoned") = Instant::now();
     }
 
@@ -172,6 +199,7 @@ impl Daemon {
             .lock()
             .expect("clients poisoned")
             .remove(&client);
+        self.client_gone(client);
         for list in self
             .subscribers
             .lock()
@@ -215,6 +243,20 @@ impl Daemon {
             match frame {
                 Frame::Control(data) => {
                     let ClientMessage::Request { id, request } = Frame::parse_control(&data)?;
+                    if Daemon::is_slow(&request) {
+                        let daemon = self.clone();
+                        let sender = sender.clone();
+                        std::thread::Builder::new()
+                            .name("request".into())
+                            .spawn(move || {
+                                let result = daemon
+                                    .answer_slow(request)
+                                    .map_err(|error| format!("{error:#}"));
+                                let answer = AgentMessage::Response { id, result };
+                                let _ = sender.send(Frame::control(&answer));
+                            })?;
+                        continue;
+                    }
                     let shutdown = request == Request::Shutdown;
                     let mut pending = None;
                     let result = self
@@ -271,7 +313,28 @@ impl Daemon {
     ) -> anyhow::Result<Response> {
         Ok(match request {
             Request::Hello => Response::Hello(host::info()),
-            Request::ListDir { path } => Response::Dir(host::list_dir(&path)?),
+            Request::OpenWorkspace { path } => self.open_workspace(client, &path)?,
+            Request::SaveTree { workspace, tree } => self.save_tree(client, &workspace, tree)?,
+            Request::StartSession(start) => self.start_session(start)?,
+            Request::Seen { workspace, key } => self.seen(&workspace, &key)?,
+            Request::RemoveSession { workspace, key } => self.remove_session(&workspace, &key)?,
+            Request::Hook {
+                workspace,
+                key,
+                payload,
+            } => self.hook(&workspace, &key, &payload)?,
+            Request::StatusLine {
+                workspace,
+                key,
+                payload,
+            } => self.status_line(&workspace, &key, &payload)?,
+            Request::ListDir { .. }
+            | Request::Overview(_)
+            | Request::Diff { .. }
+            | Request::Log { .. }
+            | Request::Branches { .. }
+            | Request::Transcripts { .. }
+            | Request::Title { .. } => self.answer_slow(request)?,
             Request::Start(start) => {
                 self.start(start)?;
                 Response::Done
@@ -363,7 +426,7 @@ impl Daemon {
         })
     }
 
-    fn start(self: &Arc<Self>, start: StartTerminal) -> anyhow::Result<()> {
+    pub(crate) fn start(self: &Arc<Self>, start: StartTerminal) -> anyhow::Result<()> {
         let mut terminals = self.terminals.lock().expect("terminals poisoned");
         if let Some(entry) = terminals.get(&start.key)
             && entry.exit_code.is_none()
@@ -427,6 +490,7 @@ impl TerminalListener for Daemon {
         {
             entry.exit_code = Some(exit_code);
         }
+        self.session_exited(key, exit_code);
         let event = Frame::control(&AgentMessage::Event {
             event: Event::Exited {
                 key: key.to_owned(),
