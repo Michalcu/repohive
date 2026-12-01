@@ -297,6 +297,22 @@ fn terminals_outlive_connections() {
         panic!("no hello");
     };
     assert_eq!(info.agent_version, env!("CARGO_PKG_VERSION"));
+
+    // A request from a newer client fails alone; the connection stays.
+    let unknown = br#"{"type":"request","id":4242,"request":{"type":"from_the_future"}}"#;
+    write_frame(&mut first.input, &Frame::Control(unknown.to_vec())).unwrap();
+    first.input.flush().unwrap();
+    let answer = loop {
+        let frame = first.frames.recv_timeout(Duration::from_secs(10)).unwrap();
+        if let Some(AgentMessage::Response { id: 4242, result }) = first.apply(frame) {
+            break result;
+        }
+    };
+    assert!(answer.is_err());
+    assert!(matches!(
+        first.request(Request::Hello),
+        Ok(Response::Hello(_))
+    ));
     let Ok(Response::Dir(home)) = first.request(Request::ListDir { path: "~".into() }) else {
         panic!("no listing");
     };

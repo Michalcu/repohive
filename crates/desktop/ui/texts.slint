@@ -156,6 +156,9 @@ export global Texts {
         if code == "workspace-open" {
             return @tr("The workspace is open. Close its window first.");
         }
+        if code == "agent-version" {
+            return @tr("The server still runs the RepoHive agent {}. It keeps its sessions running; to update it, stop it in Settings › Server and open the workspace again.", detail);
+        }
         if code == "paste-image" {
             return @tr("The image could not be passed to the server: {}", detail);
         }

@@ -137,6 +137,7 @@ impl App {
             }
         }
         self.save_config();
+        let agent_version = client.handshake.agent_version.clone();
         let link = Arc::new(Mutex::new(Some(client)));
         let workspace = match Workspace::open_remote(self, id.clone(), host, link, info) {
             Ok(workspace) => workspace,
@@ -145,6 +146,11 @@ impl App {
                 return;
             }
         };
+        // Sessions of an older agent keep running; it is updated when it is
+        // restarted, which ends them, so the user decides when.
+        if agent_version != env!("CARGO_PKG_VERSION") {
+            workspace.show_error("agent-version", &agent_version);
+        }
         self.apply_language();
         workspace.refresh_sessions();
         crate::updates_ui::show_state(self, workspace.window());

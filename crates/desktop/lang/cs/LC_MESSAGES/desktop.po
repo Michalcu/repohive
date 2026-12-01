@@ -579,3 +579,6 @@ msgstr "na serveru"
 
 msgid "The image could not be passed to the server: {}"
 msgstr "Obrázek se nepodařilo předat na server: {}"
+
+msgid "The server still runs the RepoHive agent {}. It keeps its sessions running; to update it, stop it in Settings › Server and open the workspace again."
+msgstr "Na serveru stále běží agent RepoHive {}. Jeho sessions běží dál; pro aktualizaci ho ukončete v Nastavení › Server a workspace otevřete znovu."

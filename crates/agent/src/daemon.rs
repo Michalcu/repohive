@@ -256,7 +256,30 @@ impl Daemon {
         while let Some(frame) = read_frame(&mut reader)? {
             match frame {
                 Frame::Control(data) => {
-                    let ClientMessage::Request { id, request } = Frame::parse_control(&data)?;
+                    let (id, request) = match Frame::parse_control::<ClientMessage>(&data) {
+                        Ok(ClientMessage::Request { id, request }) => (id, request),
+                        // A newer client may ask for something this agent
+                        // does not know; that request fails, the
+                        // connection stays.
+                        Err(_) => {
+                            let id = serde_json::from_slice::<serde_json::Value>(&data)
+                                .ok()
+                                .and_then(|value| value.get("id")?.as_u64())
+                                .context("a message without an ID")?;
+                            let answer = AgentMessage::Response {
+                                id,
+                                result: Err(format!(
+                                    "the agent {} on the server does not know this request; \
+                                     restart it (Settings › Server) to update it",
+                                    env!("CARGO_PKG_VERSION")
+                                )),
+                            };
+                            if sender.send(Frame::control(&answer)).is_err() {
+                                break;
+                            }
+                            continue;
+                        }
+                    };
                     if Daemon::is_slow(&request) {
                         let daemon = self.clone();
                         let sender = sender.clone();
