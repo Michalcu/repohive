@@ -25,6 +25,8 @@ pub enum KeyAction {
     Send(Vec<u8>),
     Copy,
     Paste,
+    /// Ctrl+V: Claude Code pastes an image from the clipboard with it.
+    ControlV,
     /// Not handled by the terminal (left to the app, e.g. shortcuts).
     Ignore,
 }
@@ -87,6 +89,13 @@ pub fn key_action(text: &str, modifiers: Modifiers, mode: TermMode) -> KeyAction
             "v" | "\u{16}" => return KeyAction::Paste,
             _ => {}
         }
+    }
+    if modifiers.control
+        && !modifiers.shift
+        && !modifiers.alt
+        && matches!(text.to_ascii_lowercase().as_str(), "v" | "\u{16}")
+    {
+        return KeyAction::ControlV;
     }
     if let Some(key) = special(text) {
         return special_key(key, modifiers, mode);
@@ -296,6 +305,22 @@ mod tests {
         };
         assert_eq!(send("c", control), vec![3]);
         assert_eq!(send("\u{3}", control), vec![3]);
+    }
+
+    #[test]
+    fn control_v_is_told_apart() {
+        let control = Modifiers {
+            control: true,
+            ..Default::default()
+        };
+        let none = TermMode::empty();
+        assert_eq!(key_action("v", control, none), KeyAction::ControlV);
+        assert_eq!(key_action("\u{16}", control, none), KeyAction::ControlV);
+        let alt = Modifiers {
+            alt: true,
+            ..control
+        };
+        assert_ne!(key_action("v", alt, none), KeyAction::ControlV);
     }
 
     #[test]

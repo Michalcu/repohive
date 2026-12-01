@@ -36,6 +36,7 @@ Workspaces on other computers are reached over the system's OpenSSH client; see
 | Leaked passwords | None are stored; ssh asks through a dialog and only ssh gets the answer. |
 
 The agent can only do what RepoHive needs: read-only git inside open workspaces, start the
-session command, read folders and transcripts. It has no request to run arbitrary commands
+session command, read folders and transcripts, and keep pasted images (PNG only, at most
+10 MB, under a name it picks) in its private folder. It has no request to run arbitrary commands
 or write files. Anyone with SSH access to your account has a shell anyway; these limits keep
 mistakes in the app from changing anything.

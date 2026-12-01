@@ -23,7 +23,7 @@ protocol = { path = "crates/protocol" }
 alacritty_terminal = "0.26"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 anyhow = "1.0"
-arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
+arboard = { version = "3.7", default-features = false, features = ["wayland-data-control", "image-data"] }
 base64 = "0.22"
 directories = "6"
 ed25519-dalek = "2"

@@ -32,6 +32,9 @@ pub enum Request {
     None,
     Copy(String),
     Paste,
+    /// Ctrl+V in the terminal of a session on another computer: its
+    /// program cannot reach this computer's clipboard.
+    PasteImage,
     OpenUrl(String),
 }
 
@@ -242,7 +245,21 @@ impl TerminalView {
                 (true, text.map(Request::Copy).unwrap_or(Request::None))
             }
             KeyAction::Paste => (true, Request::Paste),
+            KeyAction::ControlV if terminal.is_mirror() => (true, Request::PasteImage),
+            KeyAction::ControlV => {
+                self.scroll_to_bottom();
+                let _ = terminal.write(b"\x16");
+                (true, Request::None)
+            }
             KeyAction::Ignore => (false, Request::None),
+        }
+    }
+
+    /// Sends bytes as typed.
+    pub fn send(&mut self, bytes: &[u8]) {
+        if let Some(terminal) = self.terminal.clone() {
+            self.scroll_to_bottom();
+            let _ = terminal.write(bytes);
         }
     }
 

@@ -107,6 +107,14 @@ pub enum Request {
         claude_id: String,
     },
 
+    /// An image pasted into a session's terminal: the agent keeps it in its
+    /// own folder and answers with the path, which the client then pastes,
+    /// so that Claude Code on the server can attach it.
+    SaveImage {
+        /// PNG, base64-encoded.
+        png_base64: String,
+    },
+
     /// From a hook of a session (the agent's `hook` command).
     Hook {
         workspace: String,
@@ -196,6 +204,9 @@ pub enum Response {
     },
     Title {
         title: String,
+    },
+    Path {
+        path: String,
     },
     /// A result whose type both sides know from the request: the overview,
     /// a diff, a commit log or branches.

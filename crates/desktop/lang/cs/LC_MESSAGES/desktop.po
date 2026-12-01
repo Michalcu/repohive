@@ -576,3 +576,6 @@ msgstr "Ukončit agenta"
 
 msgid "on a server"
 msgstr "na serveru"
+
+msgid "The image could not be passed to the server: {}"
+msgstr "Obrázek se nepodařilo předat na server: {}"

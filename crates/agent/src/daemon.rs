@@ -82,6 +82,7 @@ pub fn run() -> anyhow::Result<()> {
     paths.prepare()?;
     // Data of earlier versions was written with the user's umask.
     make_private(&paths.dir.join("workspaces"));
+    crate::images::forget_old(&paths.dir);
     let lock = File::options()
         .create(true)
         .truncate(false)
@@ -326,6 +327,10 @@ impl Daemon {
     ) -> anyhow::Result<Response> {
         Ok(match request {
             Request::Hello => Response::Hello(host::info()),
+            Request::SaveImage { png_base64 } => {
+                let path = crate::images::save(&self.paths.dir, &png_base64)?;
+                Response::Path { path }
+            }
             Request::OpenWorkspace { path } => self.open_workspace(client, &path)?,
             Request::SaveTree { workspace, tree } => self.save_tree(client, &workspace, tree)?,
             Request::StartSession(start) => self.start_session(start)?,

@@ -843,6 +843,7 @@ impl Workspace {
                 Ok(Err(_)) => {}
                 Err(error) => self.show_error("clipboard", &error),
             },
+            Request::PasteImage => self.paste_image(),
             Request::OpenUrl(url) => {
                 if crate::terminal::is_web_link(&url) {
                     let _ = open::that_detached(url);
@@ -1386,6 +1387,60 @@ impl Workspace {
                     }
                     Err(error) => ws.fail_start(&key, error),
                 }
+            });
+        });
+    }
+
+    /// Ctrl+V in a remote terminal: an image in this computer's clipboard
+    /// goes to the agent and its path is pasted for Claude Code; without an
+    /// image the key goes through as usual.
+    fn paste_image(&self) {
+        let (Some(app), Some(remote)) = (self.app(), self.host.remote()) else {
+            self.view.borrow_mut().send(b"\x16");
+            return;
+        };
+        let image = app.with_clipboard(|clipboard| {
+            clipboard
+                .get_image()
+                .map(|image| (image.width, image.height, image.bytes.into_owned()))
+        });
+        let Ok(Ok((width, height, rgba))) = image else {
+            self.view.borrow_mut().send(b"\x16");
+            return;
+        };
+        let link = remote.link.clone();
+        let id = self.id.clone();
+        std::thread::spawn(move || {
+            let result = crate::util::encode_png(width, height, &rgba);
+            let finish = move |result: Result<String, String>| {
+                post(move |app| {
+                    let Some(ws) = app.workspaces.borrow().get(&id).cloned() else {
+                        return;
+                    };
+                    match result {
+                        Ok(path) => ws.view.borrow_mut().paste(&format!("{path} ")),
+                        Err(error) => ws.show_error("paste-image", &error),
+                    }
+                });
+            };
+            let png = match result {
+                Ok(png) => png,
+                Err(error) => return finish(Err(error)),
+            };
+            use base64::Engine;
+            let request = ProtocolRequest::SaveImage {
+                png_base64: base64::engine::general_purpose::STANDARD.encode(png),
+            };
+            let client = link.lock().expect("link poisoned").clone();
+            let Some(client) = client else {
+                return finish(Err("not connected".to_owned()));
+            };
+            client.request(request, move |result| {
+                finish(match result {
+                    Ok(protocol::Response::Path { path }) => Ok(path),
+                    Ok(other) => Err(format!("unexpected answer {other:?}")),
+                    Err(error) => Err(error),
+                })
             });
         });
     }

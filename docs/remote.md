@@ -54,6 +54,14 @@ Requirements on the server:
 - The session tree and session states are kept by the agent
   (`~/.local/state/repohive-agent/<host name>/`), so another computer sees the same.
 
+## Pasting images
+
+Claude Code pastes an image with Ctrl+V by reading the clipboard of the computer it runs on,
+which for a remote workspace is the server. So in a remote terminal RepoHive handles Ctrl+V
+itself: an image in your clipboard is sent to the agent, which keeps it for three days in its
+private folder (`…/repohive-agent/<host>/pastes/`), and its path is pasted for Claude Code to
+attach. Without an image in the clipboard, Ctrl+V reaches Claude Code as usual.
+
 ## Security
 
 - **SSH is the only transport.** The agent never listens on a network port. Its socket is
@@ -69,7 +77,9 @@ Requirements on the server:
   the server is marked as such) and passes the answer to ssh only.
 - **The agent can do little.** It runs git only with `status`, `diff`, `rev-parse` and
   `log` inside open workspaces, starts only the session command, and reads folders and
-  transcripts. There is no request to run a command or to write a file.
+  transcripts. There is no request to run a command or to write a file; the only data it
+  writes are its own (session trees, settings, pasted PNG images under a name it picks),
+  in folders only your user can open.
 - **What comes from the server is treated as untrusted.** Links in the terminal open only
   as `http` or `https`, programs can put text on the clipboard but not read it, and
   notification text is escaped.

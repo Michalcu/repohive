@@ -62,6 +62,19 @@ pub fn window_has_focus(window: &slint::Window) -> bool {
         .unwrap_or(true)
 }
 
+/// An RGBA image as PNG.
+pub fn encode_png(width: usize, height: usize, rgba: &[u8]) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut out, width as u32, height as u32);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
+        writer.write_image_data(rgba).map_err(|e| e.to_string())?;
+    }
+    Ok(out)
+}
+
 /// Quotes a word for the shell that runs the status line command.
 pub fn shell_quote(text: &str) -> String {
     if cfg!(windows) {

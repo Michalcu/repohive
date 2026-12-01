@@ -12,6 +12,8 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
+base64.workspace = true
+uuid.workspace = true
 domain.workspace = true
 infrastructure = { workspace = true, default-features = false }
 protocol.workspace = true

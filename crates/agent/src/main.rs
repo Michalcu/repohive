@@ -13,6 +13,8 @@ mod daemon;
 #[cfg(unix)]
 mod host;
 #[cfg(unix)]
+mod images;
+#[cfg(unix)]
 mod paths;
 #[cfg(unix)]
 mod report;
