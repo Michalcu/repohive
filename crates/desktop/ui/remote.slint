@@ -41,19 +41,32 @@ export component RemoteDialog inherits Modal {
                 clicked => { root.connect(root.host); }
             }
         }
-        if root.hosts.length > 0: HorizontalLayout {
-            spacing: Theme.base * 0.4;
-            alignment: start;
+        // Hosts from ~/.ssh/config: a list that scrolls, however many there are.
+        if root.hosts.length > 0: VerticalLayout {
+            spacing: Theme.base * 0.3;
             Muted {
                 text: @tr("From ~/.ssh/config:");
-                vertical-alignment: center;
             }
-            for name in root.hosts: ToolButton {
-                text: name;
-                enabled: !root.busy;
-                clicked => {
-                    root.host = name;
-                    root.connect(name);
+            ListView {
+                height: min(root.hosts.length, 6) * Theme.base * 2.2;
+                for name in root.hosts: Rectangle {
+                    height: Theme.base * 2.2;
+                    background: host-touch.has-hover ? Theme.surface-hover : transparent;
+                    border-radius: Theme.radius;
+                    host-touch := TouchArea {
+                        enabled: !root.busy;
+                        clicked => {
+                            root.host = name;
+                            root.connect(name);
+                        }
+                    }
+                    Text {
+                        x: Theme.base * 0.6;
+                        text: name;
+                        color: root.busy ? Theme.text-muted : Theme.text;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
                 }
             }
         }

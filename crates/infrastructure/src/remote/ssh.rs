@@ -158,7 +158,7 @@ fn parse_config_hosts(text: &str) -> Vec<String> {
             }
         }
     }
-    hosts.truncate(16);
+    hosts.truncate(200);
     hosts
 }
 
