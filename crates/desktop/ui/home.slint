@@ -1,7 +1,8 @@
 import { Button, ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { WorkspaceCard } from "types.slint";
+import { RemoteDir, WorkspaceCard } from "types.slint";
 import { Muted, ToolButton, WorkspaceBadge } from "widgets.slint";
+import { RemoteDialog } from "remote.slint";
 
 export component HomeWindow inherits Window {
     in property <[WorkspaceCard]> workspaces;
@@ -9,6 +10,21 @@ export component HomeWindow inherits Window {
     in property <length> font-base: 14px;
     in-out property <string> message;
     in-out property <string> coloring-id;
+    // Connecting to a server: progress, the dialog and its folder listing.
+    in property <string> status;
+    in-out property <bool> remote-visible;
+    in property <[string]> remote-hosts;
+    in property <bool> remote-connected;
+    in property <bool> remote-busy;
+    in property <string> remote-error;
+    in property <[RemoteDir]> remote-dirs;
+    in property <string> remote-parent;
+    in-out property <string> remote-host;
+    in-out property <string> remote-path;
+    callback remote-open-dialog();
+    callback remote-connect(host: string);
+    callback remote-list(path: string);
+    callback remote-open(path: string);
     callback choose-folder();
     callback open-workspace(id: string);
     callback forget-workspace(id: string);
@@ -47,10 +63,17 @@ export component HomeWindow inherits Window {
                 }
             }
             Button {
+                text: @tr("Connect to server…");
+                clicked => { root.remote-open-dialog(); }
+            }
+            Button {
                 text: @tr("Open folder…");
                 primary: true;
                 clicked => { root.choose-folder(); }
             }
+        }
+        if root.status != "" && !root.remote-visible: Muted {
+            text: root.status;
         }
         if root.message != "": Text {
             text: root.message;
@@ -163,5 +186,21 @@ export component HomeWindow inherits Window {
                 }
             }
         }
+    }
+
+    if root.remote-visible: RemoteDialog {
+        hosts: root.remote-hosts;
+        connected: root.remote-connected;
+        busy: root.remote-busy;
+        status: root.status;
+        error: root.remote-error;
+        dirs: root.remote-dirs;
+        parent: root.remote-parent;
+        host <=> root.remote-host;
+        path <=> root.remote-path;
+        connect(host) => { root.remote-connect(host); }
+        list(path) => { root.remote-list(path); }
+        open(path) => { root.remote-open(path); }
+        dismissed => { root.remote-visible = false; }
     }
 }

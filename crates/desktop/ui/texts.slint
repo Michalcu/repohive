@@ -156,7 +156,26 @@ export global Texts {
         if code == "workspace-open" {
             return @tr("The workspace is open. Close its window first.");
         }
+        if code == "remote-failed" {
+            return @tr("Could not connect: {}", detail);
+        }
+        if code == "remote-lost" {
+            return @tr("The connection to the server was lost ({}). Reconnecting… The sessions keep running there.", detail);
+        }
         return detail;
+    }
+
+    public pure function remote-status(code: string, host: string) -> string {
+        if code == "connect" {
+            return @tr("Connecting to {}…", host);
+        }
+        if code == "upload" {
+            return @tr("Installing the RepoHive agent on {}…", host);
+        }
+        if code == "start" {
+            return @tr("Starting the agent on {}…", host);
+        }
+        return "";
     }
 
     public pure function update-status(code: string, detail: string) -> string {

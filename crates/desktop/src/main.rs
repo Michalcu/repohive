@@ -2,8 +2,11 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod askpass;
 mod attention;
+mod host;
 mod overview;
+mod remote;
 mod terminal;
 mod updater;
 mod updates_ui;
@@ -51,6 +54,11 @@ fn main() -> anyhow::Result<()> {
         return Ok(());
     }
     select_backend();
+    // ssh runs the app as its askpass program with the question as the only
+    // argument.
+    if let (Ok(host), [prompt]) = (std::env::var(askpass::HOST_VARIABLE), args.as_slice()) {
+        std::process::exit(askpass::run(&host, prompt));
+    }
     if args.first().map(String::as_str) == Some(infrastructure::updates::INSTALL_UPDATE_ARG) {
         let package = args.get(1).context("missing update package path")?;
         return updater::run(package.into());

@@ -115,13 +115,51 @@ pub fn ssh_command(target: &SshTarget, options: &SshOptions, remote_command: &st
     if let Some(askpass) = &options.askpass {
         command
             .env("SSH_ASKPASS", askpass)
-            .env("SSH_ASKPASS_REQUIRE", "force");
+            .env("SSH_ASKPASS_REQUIRE", "force")
+            // The dialog names the host the question comes from; RepoHive
+            // also recognizes its askpass mode by it.
+            .env("REPOHIVE_ASKPASS_HOST", target.label());
     }
     command
         .arg("--")
         .arg(&target.destination)
         .arg(remote_command);
     command
+}
+
+/// Host names from the user's `~/.ssh/config` (without patterns), to offer
+/// when connecting.
+pub fn config_hosts() -> Vec<String> {
+    let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) else {
+        return Vec::new();
+    };
+    let text =
+        std::fs::read_to_string(Path::new(&home).join(".ssh").join("config")).unwrap_or_default();
+    parse_config_hosts(&text)
+}
+
+fn parse_config_hosts(text: &str) -> Vec<String> {
+    let mut hosts: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        let Some((keyword, rest)) = line.split_once(|c: char| c.is_whitespace() || c == '=') else {
+            continue;
+        };
+        if !keyword.eq_ignore_ascii_case("host") {
+            continue;
+        }
+        for name in rest.split_whitespace() {
+            let name = name.trim_matches('"');
+            if !name.contains(['*', '?', '!'])
+                && !hosts.iter().any(|h| h == name)
+                && SshTarget::parse(name).is_ok()
+            {
+                hosts.push(name.to_owned());
+            }
+        }
+    }
+    hosts.truncate(16);
+    hosts
 }
 
 /// The Rust target whose agent runs on `uname -s` / `uname -m`.
@@ -365,6 +403,12 @@ mod tests {
         let dashes = args.iter().position(|a| a == "--").unwrap();
         assert_eq!(args[dashes + 1..], ["dev@box", "true"]);
         assert!(!args.iter().any(|a| a.contains("StrictHostKeyChecking")));
+    }
+
+    #[test]
+    fn reads_hosts_from_ssh_config() {
+        let config = "Host build gpu-box\n  HostName 10.0.0.5\nHost *.internal !x\nhost=lab\nMatch all\nHost build\n";
+        assert_eq!(parse_config_hosts(config), ["build", "gpu-box", "lab"]);
     }
 
     #[test]

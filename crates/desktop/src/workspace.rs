@@ -21,6 +21,7 @@ use infrastructure::terminal::{Terminal, TerminalListener};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::app::{App, post, set_vec_model};
+use crate::host::{Host, Link, RemoteWorkspace};
 use crate::overview::{self, Overview, OverviewRequest, RowFilter};
 use crate::terminal::input::{Modifiers, MouseButton, MouseKind};
 use crate::terminal::{Request, TerminalView};
@@ -28,6 +29,9 @@ use crate::{
     CommitRow, DiffRow, GraphSegment, HiddenItem, RepoChoice, SessionHeader, SessionItem,
     SettingsData, Texts, WorkspaceWindow, util,
 };
+use infrastructure::remote::client::RemoteClient;
+use infrastructure::store::Persist;
+use protocol::{Event, Request as ProtocolRequest, StartSession, WorkspaceInfo};
 
 /// Claude Code may write the title shortly after it finishes a turn.
 const LATE_TITLE_DELAY: Duration = Duration::from_secs(3);
@@ -116,6 +120,9 @@ pub struct Workspace {
     view: RefCell<TerminalView>,
     terminals: RefCell<HashMap<String, Arc<Terminal>>>,
     tracker: RefCell<Tracker>,
+    host: Host,
+    /// The conversations listed in the hidden sessions dialog.
+    transcripts: RefCell<Vec<claude::TranscriptSummary>>,
     active: RefCell<Option<String>>,
     outputs: Arc<Mutex<HashSet<String>>>,
     git: RefCell<GitState>,
@@ -127,20 +134,48 @@ pub struct Workspace {
 
 impl Workspace {
     pub fn open(app: &Rc<App>, id: String, path: PathBuf) -> anyhow::Result<Rc<Self>> {
+        let data_dir = app.paths.workspace_dir(&id);
+        let project_dir = claude::project_dir(&app.claude_config, &path);
+        let host = Host::Local {
+            transcripts: app.transcripts.clone(),
+            project_dir: project_dir.clone(),
+        };
         let path_text = path.to_string_lossy().into_owned();
+        Self::create(
+            app,
+            id,
+            path,
+            path_text,
+            host,
+            SessionStore::open(&data_dir),
+            project_dir,
+        )
+    }
+
+    fn create(
+        app: &Rc<App>,
+        id: String,
+        path: PathBuf,
+        path_text: String,
+        host: Host,
+        sessions: SessionStore,
+        project_dir: PathBuf,
+    ) -> anyhow::Result<Rc<Self>> {
         let data_dir = app.paths.workspace_dir(&id);
         let config = app.config();
         let window = WorkspaceWindow::new()?;
         let workspace = Rc::new(Self {
             app: Rc::downgrade(app),
-            project_dir: claude::project_dir(&app.claude_config, &path),
-            sessions: SessionStore::open(&data_dir),
+            project_dir,
+            sessions,
             view: RefCell::new(TerminalView::new(
                 &config.terminal_font,
                 config.terminal_font_size as f32,
             )),
             terminals: RefCell::new(HashMap::new()),
             tracker: RefCell::new(Tracker::default()),
+            host,
+            transcripts: RefCell::new(Vec::new()),
             active: RefCell::new(None),
             outputs: Arc::new(Mutex::new(HashSet::new())),
             git: RefCell::new(GitState {
@@ -196,10 +231,23 @@ impl Workspace {
             .collect()
     }
 
+    /// The window closes: local sessions end; remote ones keep running on
+    /// their computer and are only no longer mirrored.
     pub fn kill_all(&self) {
         self.closed.set(true);
-        for terminal in self.terminals.borrow().values() {
-            terminal.kill();
+        match self.host.remote() {
+            Some(remote) => {
+                if let Some(client) = remote.client() {
+                    for terminal in self.terminals.borrow().values() {
+                        client.detach(terminal);
+                    }
+                }
+            }
+            None => {
+                for terminal in self.terminals.borrow().values() {
+                    terminal.kill();
+                }
+            }
         }
         self.timers.borrow_mut().clear();
     }
@@ -892,10 +940,14 @@ impl Workspace {
         *self.active.borrow_mut() = Some(key.to_owned());
         let state = self.tracker.borrow().status(key);
         self.tracker.borrow_mut().seen(key, SystemTime::now());
+        self.tell_seen(key);
         let terminal = self.terminals.borrow().get(key).cloned();
+        let missing = terminal.is_none();
         self.view.borrow_mut().attach(terminal);
         if state == Status::NotStarted {
             self.start(key);
+        } else if missing && state.is_running() && self.host.remote().is_some() {
+            self.attach_remote(key);
         }
         self.window.set_page("sessions".into());
         {
@@ -920,6 +972,10 @@ impl Workspace {
             return;
         };
         if self.tracker.borrow().status(key).is_running() {
+            return;
+        }
+        if self.host.remote().is_some() {
+            self.start_remote(key, &item);
             return;
         }
         let config = app.config();
@@ -1007,7 +1063,17 @@ impl Workspace {
 
     /// Ends the terminal and hides the session; the conversation stays.
     fn remove(&self, key: &str) {
-        if let Some(terminal) = self.terminals.borrow_mut().remove(key) {
+        let terminal = self.terminals.borrow_mut().remove(key);
+        if let Some(remote) = self.host.remote() {
+            if let (Some(client), Some(terminal)) = (remote.client(), terminal) {
+                client.detach(&terminal);
+            }
+            let request = ProtocolRequest::RemoveSession {
+                workspace: remote.agent_id.clone(),
+                key: key.to_owned(),
+            };
+            remote.request(request, |_| {});
+        } else if let Some(terminal) = terminal {
             terminal.kill();
         }
         let _ = std::fs::remove_file(AppPaths::session_settings(&self.data_dir, key));
@@ -1101,10 +1167,17 @@ impl Workspace {
             let after = self.tracker.borrow().state(&key).shown_status();
             self.announce(&key, before.shown_status(), after);
         }
+        self.after_hook(&event);
+    }
+
+    /// What a hook call means beyond the state: a new conversation ID, edits
+    /// to show, a title to pick up.
+    fn after_hook(&self, event: &HookEvent) {
+        let key = event.key.clone();
         if event.event_name == "PostToolUse" && claude::is_edit_tool(&event.tool_name) {
             self.request_refresh();
         }
-        self.follow_claude_session(&event);
+        self.follow_claude_session(event);
         self.follow_title(&key);
         if event.event_name == "Stop" {
             self.request_refresh();
@@ -1171,6 +1244,223 @@ impl Workspace {
         self.select(key, true);
     }
 
+    // ---- remote workspaces ----
+
+    /// A workspace on another computer, as its agent describes it.
+    pub fn open_remote(
+        app: &Rc<App>,
+        id: String,
+        host: String,
+        link: Link,
+        info: WorkspaceInfo,
+    ) -> anyhow::Result<Rc<Self>> {
+        let agent_id = info.id.clone();
+        let (save_link, save_id) = (link.clone(), agent_id.clone());
+        let sessions = SessionStore::from_document(
+            &info.tree,
+            Persist::With(Box::new(move |bytes| {
+                let client = save_link.lock().expect("link poisoned").clone();
+                let Some(client) = client else {
+                    return Err(std::io::Error::other("not connected"));
+                };
+                let request = ProtocolRequest::SaveTree {
+                    workspace: save_id.clone(),
+                    tree: String::from_utf8_lossy(bytes).into_owned(),
+                };
+                client.request(request, |_| {});
+                Ok(())
+            })),
+        );
+        let path_text = format!("ssh://{host}{}", info.path);
+        let host = Host::Remote(RemoteWorkspace {
+            host,
+            agent_id,
+            link,
+        });
+        let workspace = Self::create(
+            app,
+            id,
+            PathBuf::from(&info.path),
+            path_text,
+            host,
+            sessions,
+            PathBuf::new(),
+        )?;
+        workspace.apply_remote(info);
+        Ok(workspace)
+    }
+
+    /// The folder; on another computer for a remote workspace.
+    pub fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+
+    pub fn remote(&self) -> Option<&RemoteWorkspace> {
+        self.host.remote()
+    }
+
+    /// Takes over the tree and session states the agent keeps.
+    fn apply_remote(&self, info: WorkspaceInfo) {
+        if !info.tree.is_empty() {
+            self.sessions.replace_document(&info.tree);
+        }
+        {
+            let mut tracker = self.tracker.borrow_mut();
+            for (key, state) in info.sessions {
+                tracker.set_state(&key, state);
+            }
+        }
+        self.refresh_sessions();
+        self.rebuild_rows();
+    }
+
+    /// The connection is back: fresh state, fresh mirrors.
+    pub fn reconnected(&self, client: Arc<RemoteClient>, info: WorkspaceInfo) {
+        let Some(remote) = self.host.remote() else {
+            return;
+        };
+        *remote.link.lock().expect("link poisoned") = Some(client);
+        self.terminals.borrow_mut().clear();
+        self.view.borrow_mut().attach(None);
+        self.window.set_message(SharedString::new());
+        self.apply_remote(info);
+        if let Some(key) = self.active.borrow().clone()
+            && self.tracker.borrow().status(&key).is_running()
+        {
+            self.attach_remote(&key);
+        }
+        self.request_refresh();
+    }
+
+    pub fn connection_lost(&self, reason: &str) {
+        if let Some(remote) = self.host.remote() {
+            *remote.link.lock().expect("link poisoned") = None;
+            self.show_error("remote-lost", reason);
+        }
+    }
+
+    /// Tells the agent that the user looks at a session.
+    fn tell_seen(&self, key: &str) {
+        if let Some(remote) = self.host.remote() {
+            let request = ProtocolRequest::Seen {
+                workspace: remote.agent_id.clone(),
+                key: key.to_owned(),
+            };
+            remote.request(request, |_| {});
+        }
+    }
+
+    fn start_remote(&self, key: &str, item: &Session) {
+        let (Some(app), Some(remote)) = (self.app(), self.host.remote()) else {
+            return;
+        };
+        let config = app.config();
+        let size = self.view.borrow().grid_size();
+        let request = ProtocolRequest::StartSession(StartSession {
+            workspace: remote.agent_id.clone(),
+            key: key.to_owned(),
+            claude_id: item.claude_id.clone(),
+            command: config.command.clone(),
+            extra_args: config.extra_args.clone(),
+            cols: size.cols,
+            rows: size.rows,
+        });
+        let (id, key) = (self.id.clone(), key.to_owned());
+        remote.request(request, move |result| {
+            post(move |app| {
+                let Some(ws) = app.workspaces.borrow().get(&id).cloned() else {
+                    return;
+                };
+                match result {
+                    Ok(_) => {
+                        ws.start_error.borrow_mut().take();
+                        ws.attach_remote(&key);
+                    }
+                    Err(error) => ws.fail_start(&key, error),
+                }
+            });
+        });
+    }
+
+    /// Mirrors the terminal of a session that runs on the agent.
+    fn attach_remote(&self, key: &str) {
+        let Some(client) = self.host.remote().and_then(RemoteWorkspace::client) else {
+            return;
+        };
+        let size = self.view.borrow().grid_size();
+        let listener = Arc::new(Listener {
+            workspace_id: self.id.clone(),
+            outputs: self.outputs.clone(),
+        });
+        let (id, key) = (self.id.clone(), key.to_owned());
+        std::thread::spawn(move || {
+            let result = client.attach(&key, size, listener, Duration::from_secs(20));
+            post(move |app| {
+                let Some(ws) = app.workspaces.borrow().get(&id).cloned() else {
+                    return;
+                };
+                match result {
+                    Ok(terminal) => {
+                        ws.terminals
+                            .borrow_mut()
+                            .insert(key.clone(), terminal.clone());
+                        if ws.active.borrow().as_deref() == Some(key.as_str()) {
+                            ws.view.borrow_mut().attach(Some(terminal));
+                        }
+                    }
+                    Err(error) => ws.show_error("remote-failed", &error),
+                }
+            });
+        });
+    }
+
+    /// What the agent reports about the workspace.
+    pub fn on_agent_event(&self, event: Event) {
+        match event {
+            Event::Session { key, state, .. } => {
+                let before = self.tracker.borrow().state(&key).shown_status();
+                self.tracker.borrow_mut().set_state(&key, state);
+                if self.looking_at(&key) && self.tracker.borrow_mut().seen(&key, SystemTime::now())
+                {
+                    self.tell_seen(&key);
+                }
+                let after = self.tracker.borrow().state(&key).shown_status();
+                if before != after {
+                    self.announce(&key, before, after);
+                }
+                if matches!(after, Status::Exited(_)) {
+                    self.view.borrow_mut().mark_dirty();
+                }
+                self.refresh_sessions();
+            }
+            Event::Tree { tree, .. } => {
+                if self.sessions.replace_document(&tree) {
+                    self.refresh_sessions();
+                    self.rebuild_rows();
+                }
+            }
+            Event::Hook {
+                key,
+                event_name,
+                session_id,
+                agent_id,
+                tool_name,
+                ..
+            } => {
+                let event = HookEvent {
+                    key,
+                    event_name,
+                    session_id,
+                    agent_id,
+                    tool_name,
+                    notification_type: String::new(),
+                };
+                self.after_hook(&event);
+            }
+            Event::Exited { .. } => {}
+        }
+    }
+
     /// Keeps the tree item on its conversation when Claude Code switches to
     /// a new session ID (/clear, fork).
     fn follow_claude_session(&self, event: &HookEvent) {
@@ -1187,14 +1477,23 @@ impl Workspace {
     /// Names the item after the title Claude Code gave the conversation,
     /// unless the user renamed it.
     fn follow_title(&self, key: &str) {
-        let Some(app) = self.app() else { return };
         let Some(item) = self.sessions.find(key) else {
             return;
         };
-        let title = app.transcripts.title(&self.project_dir, &item.claude_id);
-        if let Ok(true) = self.sessions.set_title(key, &title) {
-            self.refresh_sessions();
-        }
+        let (id, key) = (self.id.clone(), key.to_owned());
+        self.host.title(
+            item.claude_id,
+            Box::new(move |result| {
+                let Ok(title) = result else { return };
+                post(move |app| {
+                    if let Some(ws) = app.workspaces.borrow().get(&id).cloned()
+                        && let Ok(true) = ws.sessions.set_title(&key, &title)
+                    {
+                        ws.refresh_sessions();
+                    }
+                });
+            }),
+        );
     }
 
     pub fn on_status(&self, report: StatusReport) {
@@ -1235,16 +1534,17 @@ impl Workspace {
                 .collect(),
             work_log: self.tracker.borrow().work_log().clone(),
         };
-        let transcripts = app.transcripts.clone();
         let id = self.id.clone();
-        std::thread::spawn(move || {
-            let result = overview::compute(request, &transcripts);
-            post(move |app| {
-                if let Some(ws) = app.workspaces.borrow().get(&id).cloned() {
-                    ws.overview_ready(result);
-                }
-            });
-        });
+        self.host.overview(
+            request,
+            Box::new(move |result| {
+                post(move |app| {
+                    if let Some(ws) = app.workspaces.borrow().get(&id).cloned() {
+                        ws.overview_ready(result);
+                    }
+                });
+            }),
+        );
     }
 
     fn overview_ready(&self, result: Result<Overview, String>) {
@@ -1400,22 +1700,22 @@ impl Workspace {
         let file = change.change.clone();
         let has_head = repo.has_head;
         let id = self.id.clone();
-        std::thread::spawn(move || {
-            let result = git::diff(&repo_path, &file, has_head);
-            post(move |app| {
-                if let Some(ws) = app.workspaces.borrow().get(&id).cloned() {
-                    ws.diff_ready(result, side, file.status);
-                }
-            });
-        });
+        let status = file.status;
+        self.host.diff(
+            repo_path,
+            file,
+            has_head,
+            Box::new(move |result| {
+                post(move |app| {
+                    if let Some(ws) = app.workspaces.borrow().get(&id).cloned() {
+                        ws.diff_ready(result, side, status);
+                    }
+                });
+            }),
+        );
     }
 
-    fn diff_ready(
-        &self,
-        result: Result<DiffResult, git::GitError>,
-        side: bool,
-        status: ChangeStatus,
-    ) {
+    fn diff_ready(&self, result: Result<DiffResult, String>, side: bool, status: ChangeStatus) {
         let texts = self.window.global::<Texts>();
         let (rows, note) = match result {
             Ok(diff) => {
@@ -1456,7 +1756,7 @@ impl Workspace {
             }
             Err(error) => (
                 Vec::new(),
-                texts.invoke_error("git-failed".into(), error.to_string().into()),
+                texts.invoke_error("git-failed".into(), error.into()),
             ),
         };
         let model = ModelRc::new(VecModel::from(rows));
@@ -1603,16 +1903,22 @@ impl Workspace {
         let has_upstream = repo.has_upstream;
         let id = self.id.clone();
         let head_branch = repo.branch.clone().unwrap_or_default();
-        std::thread::spawn(move || {
-            let branches = git::branches(&path).unwrap_or_default();
-            let result = git::log_of(&path, branch.as_deref(), has_upstream);
-            post(move |app| {
-                if let Some(ws) = app.workspaces.borrow().get(&id).cloned() {
-                    ws.branches_ready(&path, &head_branch, branches);
-                    ws.commits_ready(key, result);
-                }
-            });
-        });
+        self.host.commits(
+            path.clone(),
+            branch,
+            has_upstream,
+            Box::new(move |result| {
+                post(move |app| {
+                    if let Some(ws) = app.workspaces.borrow().get(&id).cloned() {
+                        let result = result.map(|(branches, log)| {
+                            ws.branches_ready(&path, &head_branch, branches);
+                            log
+                        });
+                        ws.commits_ready(key, result);
+                    }
+                });
+            }),
+        );
     }
 
     /// Fills the branch selector: HEAD first, then local and remote branches.
@@ -1656,11 +1962,7 @@ impl Workspace {
         }
     }
 
-    fn commits_ready(
-        &self,
-        key: (PathBuf, Option<String>),
-        result: Result<CommitLog, git::GitError>,
-    ) {
+    fn commits_ready(&self, key: (PathBuf, Option<String>), result: Result<CommitLog, String>) {
         let current = (
             self.git.borrow().commit_repo.clone(),
             self.git.borrow().branch_by_repo.get(&key.0).cloned(),
@@ -1719,9 +2021,8 @@ impl Workspace {
             Err(error) => {
                 self.git.borrow_mut().commits_shown = None;
                 self.window.set_commits(ModelRc::default());
-                self.window.set_commits_empty(
-                    texts.invoke_commits_empty("error".into(), error.to_string().into()),
-                );
+                self.window
+                    .set_commits_empty(texts.invoke_commits_empty("error".into(), error.into()));
             }
         }
     }
@@ -1729,28 +2030,23 @@ impl Workspace {
     // ---- hidden sessions ----
 
     fn open_hidden(&self) {
-        let Some(app) = self.app() else { return };
         self.window.set_hidden_query(SharedString::new());
         self.window.set_hidden_error(SharedString::new());
         self.window.set_hidden_visible(true);
-        let project_dir = self.project_dir.clone();
-        let transcripts = app.transcripts.clone();
         let id = self.id.clone();
-        std::thread::spawn(move || {
-            let result = transcripts
-                .list(&project_dir)
-                .map_err(|error| error.to_string());
+        self.host.transcripts(Box::new(move |result| {
             post(move |app| {
                 if let Some(ws) = app.workspaces.borrow().get(&id).cloned() {
                     ws.hidden_ready(result);
                 }
             });
-        });
+        }));
     }
 
     fn hidden_ready(&self, result: Result<Vec<claude::TranscriptSummary>, String>) {
         match result {
             Ok(transcripts) => {
+                *self.transcripts.borrow_mut() = transcripts.clone();
                 let in_tree: HashSet<String> = self
                     .sessions
                     .tree()
@@ -1807,16 +2103,21 @@ impl Workspace {
 
     /// Returns a hidden conversation to the tree and resumes it.
     fn restore(&self, claude_id: &str) {
-        let Some(app) = self.app() else { return };
-        if !claude::transcript_exists(&self.project_dir, claude_id) {
+        let Some(summary) = self
+            .transcripts
+            .borrow()
+            .iter()
+            .find(|item| item.id == claude_id)
+            .cloned()
+        else {
             self.show_error("transcript-missing", "");
             return;
-        }
+        };
         let stored = self
             .sessions
             .hidden_name(claude_id)
             .filter(|name| name != DEFAULT_NAME && !name.is_empty());
-        let title = app.transcripts.title(&self.project_dir, claude_id);
+        let title = summary.title.clone();
         let renamed = stored
             .as_ref()
             .is_some_and(|name| !title.is_empty() && *name != title);
@@ -1824,13 +2125,7 @@ impl Workspace {
             if !title.is_empty() {
                 return title.clone();
             }
-            let first = app
-                .transcripts
-                .list(&self.project_dir)
-                .ok()
-                .and_then(|list| list.into_iter().find(|item| item.id == claude_id))
-                .map(|item| item.first_message)
-                .unwrap_or_default();
+            let first = summary.first_message.clone();
             if first.is_empty() {
                 format!("Session {}", short_id(claude_id))
             } else {

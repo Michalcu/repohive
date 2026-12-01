@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use infrastructure::git;
 use slint::SharedString;
 
-pub use infrastructure::overview::{ChangeView, Overview, OverviewRequest, RepoView, compute};
+pub use infrastructure::overview::{ChangeView, Overview, OverviewRequest, RepoView};
 
 use crate::GitRow;
 

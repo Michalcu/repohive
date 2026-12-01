@@ -166,9 +166,19 @@ struct SessionFile {
     hidden_names: HashMap<String, String>,
 }
 
+/// Saves the JSON document of a session tree.
+pub type SaveTree = Box<dyn Fn(&[u8]) -> std::io::Result<()> + Send + Sync>;
+
+/// Where a session tree is kept.
+pub enum Persist {
+    File(PathBuf),
+    /// Elsewhere, for example by the agent of a remote workspace.
+    With(SaveTree),
+}
+
 /// The session tree of one workspace, saved after every change.
 pub struct SessionStore {
-    path: PathBuf,
+    persist: Persist,
     data: Mutex<SessionFile>,
 }
 
@@ -180,16 +190,38 @@ impl SessionStore {
             .and_then(|data| serde_json::from_slice(&data).ok())
             .unwrap_or_default();
         Self {
-            path,
+            persist: Persist::File(path),
             data: Mutex::new(data),
         }
+    }
+
+    /// A tree from its JSON document (empty for a new one), saved by `persist`.
+    pub fn from_document(document: &str, persist: Persist) -> Self {
+        Self {
+            persist,
+            data: Mutex::new(serde_json::from_str(document).unwrap_or_default()),
+        }
+    }
+
+    /// Takes over a tree changed elsewhere; returns whether it differs.
+    pub fn replace_document(&self, document: &str) -> bool {
+        let Ok(new) = serde_json::from_str::<SessionFile>(document) else {
+            return false;
+        };
+        let mut data = self.data.lock().expect("session store poisoned");
+        let changed = data.tree != new.tree || data.hidden_names != new.hidden_names;
+        *data = new;
+        changed
     }
 
     fn update<T>(&self, change: impl FnOnce(&mut SessionFile) -> T) -> std::io::Result<T> {
         let mut data = self.data.lock().expect("session store poisoned");
         let result = change(&mut data);
         let bytes = serde_json::to_vec_pretty(&*data).map_err(std::io::Error::other)?;
-        write_atomic(&self.path, &bytes)?;
+        match &self.persist {
+            Persist::File(path) => write_atomic(path, &bytes)?,
+            Persist::With(save) => save(&bytes)?,
+        }
         Ok(result)
     }
 

@@ -39,11 +39,12 @@ pub struct App {
     pub hooks: HookServer,
     pub transcripts: Arc<TranscriptIndex>,
     pub claude_config: PathBuf,
-    home: RefCell<Option<HomeWindow>>,
+    pub(crate) home: RefCell<Option<HomeWindow>>,
     pub workspaces: RefCell<HashMap<String, Rc<Workspace>>>,
     clipboard: RefCell<Option<arboard::Clipboard>>,
     timers: RefCell<Vec<slint::Timer>>,
     pub updates: crate::updates_ui::UpdateState,
+    pub remotes: RefCell<crate::remote::Remotes>,
 }
 
 impl App {
@@ -63,6 +64,7 @@ impl App {
             transcripts: Arc::new(TranscriptIndex::new()),
             claude_config: claude::config_dir(),
             home: RefCell::new(None),
+            remotes: RefCell::new(Default::default()),
             workspaces: RefCell::new(HashMap::new()),
             clipboard: RefCell::new(None),
             timers: RefCell::new(Vec::new()),
@@ -263,7 +265,7 @@ impl App {
         }
     }
 
-    fn hide_home(&self) {
+    pub(crate) fn hide_home(&self) {
         if let Some(home) = self.home.borrow().as_ref() {
             let _ = home.hide();
         }
@@ -277,6 +279,48 @@ impl App {
                 .map(|color| util::parse_color(color))
                 .collect::<Vec<_>>(),
         )));
+        home.on_remote_open_dialog({
+            let weak_app = weak_app.clone();
+            move || {
+                if let Some(app) = weak_app.upgrade() {
+                    app.browse_start();
+                }
+            }
+        });
+        home.on_remote_connect({
+            let weak_app = weak_app.clone();
+            move |host| {
+                if let Some(app) = weak_app.upgrade() {
+                    app.browse_connect(host.to_string());
+                }
+            }
+        });
+        home.on_remote_list({
+            let weak_app = weak_app.clone();
+            move |path| {
+                if let Some(app) = weak_app.upgrade() {
+                    app.browse_list(path.to_string());
+                }
+            }
+        });
+        home.on_remote_open({
+            let weak_app = weak_app.clone();
+            move |path| {
+                let Some(app) = weak_app.upgrade() else {
+                    return;
+                };
+                let host = app
+                    .home
+                    .borrow()
+                    .as_ref()
+                    .map(|home| home.get_remote_host().to_string())
+                    .unwrap_or_default();
+                if let Some(home) = app.home.borrow().as_ref() {
+                    home.set_remote_visible(false);
+                }
+                app.open_remote(&host, &path);
+            }
+        });
         home.on_choose_folder({
             let weak_app = weak_app.clone();
             move || {
@@ -303,7 +347,18 @@ impl App {
                     .workspaces
                     .iter()
                     .find(|known| workspace_id(&known.path) == id.as_str())
-                    .map(|known| PathBuf::from(&known.path));
+                    .map(|known| known.path.clone());
+                if let Some((host, remote_path)) =
+                    path.as_deref().and_then(crate::remote::parse_remote_uri)
+                {
+                    if let Some(existing) = app.workspaces.borrow().get(id.as_str()).cloned() {
+                        existing.bring_forward();
+                        return;
+                    }
+                    app.open_remote(&host, &remote_path);
+                    return;
+                }
+                let path = path.map(PathBuf::from);
                 if let Some(path) = path
                     && let Err(error) = app.open_workspace(&path)
                 {
@@ -361,7 +416,22 @@ impl App {
         });
     }
 
-    fn home_error(&self, code: &str, detail: &str) {
+    /// Progress of connecting to a server, as `stage:host`; empty hides it.
+    pub(crate) fn set_home_status(&self, status: &str) {
+        if let Some(home) = self.home.borrow().as_ref() {
+            let (code, host) = status.split_once(':').unwrap_or(("", ""));
+            let text = home
+                .global::<Texts>()
+                .invoke_remote_status(code.into(), host.into());
+            home.set_status(text);
+            if !status.is_empty() {
+                home.set_message(SharedString::new());
+            }
+        }
+    }
+
+    pub(crate) fn home_error(&self, code: &str, detail: &str) {
+        self.set_home_status("");
         if let Some(home) = self.home.borrow().as_ref() {
             let text = home
                 .global::<Texts>()
@@ -404,7 +474,8 @@ impl App {
                         }
                     }
                 } else {
-                    card.missing = !Path::new(&known.path).is_dir();
+                    card.missing = crate::remote::parse_remote_uri(&known.path).is_none()
+                        && !Path::new(&known.path).is_dir();
                     card.session_count = SessionStore::open(&self.paths.workspace_dir(&id))
                         .tree()
                         .len() as i32;

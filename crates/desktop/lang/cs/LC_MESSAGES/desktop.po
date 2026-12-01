@@ -492,3 +492,66 @@ msgstr "Počet čekajících sessions se ukazuje i na ikoně aplikace, pokud to 
 
 msgid "Notify when a session finishes or waits for you"
 msgstr "Upozornit, když session dopracuje nebo čeká na vás"
+
+msgid "Choose a folder on {}"
+msgstr "Vyberte složku na {}"
+
+msgid "Connect"
+msgstr "Připojit"
+
+msgid "Connect to a server"
+msgstr "Připojit k serveru"
+
+msgid "Connect to server…"
+msgstr "Připojit k serveru…"
+
+msgid "Connecting to {}"
+msgstr "Připojení k {}"
+
+msgid "Connecting to {}…"
+msgstr "Připojuji k {}…"
+
+msgid "Could not connect: {}"
+msgstr "Připojení se nepodařilo: {}"
+
+msgid "From ~/.ssh/config:"
+msgstr "Z ~/.ssh/config:"
+
+msgid "Installing the RepoHive agent on {}…"
+msgstr "Instaluji agenta RepoHive na {}…"
+
+msgid "No"
+msgstr "Ne"
+
+msgid "No subfolders."
+msgstr "Žádné podsložky."
+
+msgid "OK"
+msgstr "OK"
+
+msgid "Open this folder"
+msgstr "Otevřít tuto složku"
+
+msgid "RepoHive connects with your SSH setup (~/.ssh/config, keys, ssh-agent) and runs its agent on the server, so sessions keep running when the connection drops. Nothing listens on a network port there."
+msgstr "RepoHive se připojí přes vaše nastavení SSH (~/.ssh/config, klíče, ssh-agent) a na serveru spustí svého agenta, takže sessions běží dál i po výpadku spojení. Na serveru přitom nic neposlouchá na síťovém portu."
+
+msgid "Starting the agent on {}…"
+msgstr "Spouštím agenta na {}…"
+
+msgid "The connection to the server was lost ({}). Reconnecting… The sessions keep running there."
+msgstr "Spojení se serverem se přerušilo ({}). Připojuji znovu… Sessions na serveru běží dál."
+
+msgid "Up"
+msgstr "Nahoru"
+
+msgid "Yes"
+msgstr "Ano"
+
+msgid "git repository"
+msgstr "git repozitář"
+
+msgid "ssh asks (this text comes from ssh or the server):"
+msgstr "ssh se ptá (tento text pochází od ssh nebo serveru):"
+
+msgid "user@server, server:2222 or a name from ~/.ssh/config"
+msgstr "uživatel@server, server:2222 nebo název z ~/.ssh/config"

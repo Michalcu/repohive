@@ -1,0 +1,80 @@
+import { Button, LineEdit } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Muted } from "widgets.slint";
+
+// What ssh asks while connecting: a password, a passphrase, a one-time code
+// or whether to trust a server's key. The question itself comes from the
+// server or ssh, so it is shown apart from the app's own text.
+export component AskpassWindow inherits Window {
+    in property <string> host;
+    in property <string> prompt;
+    // "secret", "confirm" (yes or no) or "notice" (only acknowledged).
+    in property <string> kind: "secret";
+    in-out property <string> secret;
+    callback answer(text: string);
+    callback cancel();
+
+    title: "RepoHive";
+    preferred-width: 520px;
+    min-width: 420px;
+    background: Theme.background;
+    icon: @image-url("../../../packaging/icons/repohive.png");
+
+    VerticalLayout {
+        padding: Theme.base * 1.4;
+        spacing: Theme.base * 0.8;
+        Text {
+            text: @tr("Connecting to {}", root.host);
+            color: Theme.text;
+            font-size: Theme.base * 1.2;
+            font-weight: 600;
+        }
+        Muted {
+            text: @tr("ssh asks (this text comes from ssh or the server):");
+        }
+        Rectangle {
+            background: Theme.surface;
+            border-radius: Theme.radius;
+            border-width: 1px;
+            border-color: Theme.border;
+            VerticalLayout {
+                padding: Theme.base * 0.7;
+                Text {
+                    text: root.prompt;
+                    color: Theme.text;
+                    font-family: Theme.mono-font;
+                    wrap: word-wrap;
+                }
+            }
+        }
+        if root.kind == "secret": LineEdit {
+            input-type: password;
+            text <=> root.secret;
+            accepted => { root.answer(self.text); }
+            init => { self.focus(); }
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: Theme.base * 0.6;
+            Button {
+                text: root.kind == "confirm" ? @tr("No") : @tr("Cancel");
+                clicked => { root.cancel(); }
+            }
+            if root.kind == "confirm": Button {
+                text: @tr("Yes");
+                primary: true;
+                clicked => { root.answer("yes"); }
+            }
+            if root.kind == "notice": Button {
+                text: @tr("OK");
+                primary: true;
+                clicked => { root.answer(""); }
+            }
+            if root.kind == "secret": Button {
+                text: @tr("OK");
+                primary: true;
+                clicked => { root.answer(root.secret); }
+            }
+        }
+    }
+}

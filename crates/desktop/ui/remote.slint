@@ -1,0 +1,126 @@
+import { Button, LineEdit, ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { RemoteDir } from "types.slint";
+import { Modal, Muted, ToolButton } from "widgets.slint";
+
+// Connecting to another computer over SSH, then choosing a folder there.
+export component RemoteDialog inherits Modal {
+    in property <[string]> hosts;
+    in property <bool> connected;
+    in property <bool> busy;
+    in property <string> status;
+    in property <string> error;
+    in property <[RemoteDir]> dirs;
+    in property <string> parent;
+    in-out property <string> host;
+    in-out property <string> path;
+    callback connect(host: string);
+    callback list(path: string);
+    callback open(path: string);
+    title: root.connected ? @tr("Choose a folder on {}", root.host) : @tr("Connect to a server");
+    panel-width: 640px;
+
+    if !root.connected: VerticalLayout {
+        spacing: Theme.base * 0.8;
+        Muted {
+            text: @tr("RepoHive connects with your SSH setup (~/.ssh/config, keys, ssh-agent) and runs its agent on the server, so sessions keep running when the connection drops. Nothing listens on a network port there.");
+        }
+        HorizontalLayout {
+            spacing: Theme.base * 0.6;
+            host-edit := LineEdit {
+                placeholder-text: @tr("user@server, server:2222 or a name from ~/.ssh/config");
+                text <=> root.host;
+                enabled: !root.busy;
+                accepted => { root.connect(self.text); }
+                init => { self.focus(); }
+            }
+            Button {
+                text: @tr("Connect");
+                primary: true;
+                enabled: !root.busy && root.host != "";
+                clicked => { root.connect(root.host); }
+            }
+        }
+        if root.hosts.length > 0: HorizontalLayout {
+            spacing: Theme.base * 0.4;
+            alignment: start;
+            Muted {
+                text: @tr("From ~/.ssh/config:");
+                vertical-alignment: center;
+            }
+            for name in root.hosts: ToolButton {
+                text: name;
+                enabled: !root.busy;
+                clicked => {
+                    root.host = name;
+                    root.connect(name);
+                }
+            }
+        }
+    }
+
+    if root.connected: VerticalLayout {
+        spacing: Theme.base * 0.6;
+        HorizontalLayout {
+            spacing: Theme.base * 0.6;
+            ToolButton {
+                text: @tr("Up");
+                enabled: root.parent != "" && !root.busy;
+                clicked => { root.list(root.parent); }
+            }
+            LineEdit {
+                text <=> root.path;
+                enabled: !root.busy;
+                accepted => { root.list(self.text); }
+            }
+            Button {
+                text: @tr("Open this folder");
+                primary: true;
+                enabled: !root.busy && root.path != "";
+                clicked => { root.open(root.path); }
+            }
+        }
+        ListView {
+            min-height: Theme.base * 18;
+            for dir in root.dirs: Rectangle {
+                height: Theme.base * 2.2;
+                background: touch.has-hover ? Theme.surface-hover : transparent;
+                border-radius: Theme.radius;
+                touch := TouchArea {
+                    clicked => { root.list(root.path + (root.path == "/" ? "" : "/") + dir.name); }
+                }
+                HorizontalLayout {
+                    padding-left: Theme.base * 0.6;
+                    padding-right: Theme.base * 0.6;
+                    spacing: Theme.base * 0.6;
+                    Text {
+                        text: dir.name;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                    if dir.repository: Text {
+                        text: @tr("git repository");
+                        color: Theme.text-muted;
+                        font-size: Theme.font-size-small;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+        if root.dirs.length == 0 && !root.busy: Muted {
+            text: @tr("No subfolders.");
+        }
+    }
+
+    if root.status != "": Muted {
+        text: root.status;
+        wrap: word-wrap;
+    }
+    if root.error != "": Text {
+        text: root.error;
+        color: Theme.danger;
+        wrap: word-wrap;
+    }
+}
