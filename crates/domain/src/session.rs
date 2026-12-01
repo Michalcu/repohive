@@ -20,7 +20,7 @@ pub struct Session {
 }
 
 /// What a session is doing. Shown with a shape and text, not only a color.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum Status {
     #[default]
     NotStarted,
@@ -53,7 +53,7 @@ impl Status {
 }
 
 /// What a running session reports through its status line.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SessionInfo {
     pub model: String,
     pub effort: String,

@@ -7,7 +7,7 @@ pub mod status;
 pub use status::{BranchInfo, ChangeStatus, FileChange, RepoStatus, parse_status};
 
 /// How a folder with `.git` relates to other repositories.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum RepoKind {
     /// `.git` is a directory.
     Repo,

@@ -4,7 +4,7 @@
 pub const MAX_LANES: usize = 8;
 
 /// Vertical anchor of a segment end within a row.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Anchor {
     Top,
     Middle,
@@ -12,7 +12,7 @@ pub enum Anchor {
 }
 
 /// A straight line within one row, between lane columns.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Segment {
     pub from: (usize, Anchor),
     pub to: (usize, Anchor),
@@ -20,7 +20,7 @@ pub struct Segment {
     pub lane: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct GraphRow {
     pub column: usize,
     pub segments: Vec<Segment>,

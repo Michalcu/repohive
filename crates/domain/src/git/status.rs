@@ -1,6 +1,6 @@
 //! Parsing `git status --porcelain=v2 --branch -z`.
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ChangeStatus {
     Modified,
     Added,
@@ -38,7 +38,7 @@ impl ChangeStatus {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FileChange {
     /// Relative to the repository, `/` separated; untracked or ignored
     /// directories end with `/`.
@@ -48,7 +48,7 @@ pub struct FileChange {
     pub submodule: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct BranchInfo {
     /// `None` before the first commit.
     pub oid: Option<String>,
@@ -59,7 +59,7 @@ pub struct BranchInfo {
     pub behind: u32,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RepoStatus {
     pub branch: BranchInfo,
     pub changes: Vec<FileChange>,

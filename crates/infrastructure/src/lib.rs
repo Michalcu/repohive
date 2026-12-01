@@ -3,6 +3,7 @@
 
 pub mod claude;
 pub mod git;
+pub mod overview;
 pub mod paths;
 pub mod pty;
 pub mod remote;

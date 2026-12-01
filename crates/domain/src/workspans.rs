@@ -10,7 +10,7 @@ const MAX_SPANS: usize = 500;
 /// wrote it reports the end of its turn.
 pub const SLACK: Duration = Duration::from_secs(3);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WorkSpan {
     pub start: SystemTime,
     /// `None` while the session still works.
@@ -29,7 +29,7 @@ impl WorkSpan {
     }
 }
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct WorkLog {
     spans: HashMap<String, Vec<WorkSpan>>,
 }

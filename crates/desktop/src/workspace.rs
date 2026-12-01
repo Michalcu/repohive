@@ -10,8 +10,8 @@ use std::time::{Duration, Instant, SystemTime};
 use domain::git::ChangeStatus;
 use domain::git::graph::{Anchor, GraphRow};
 use domain::session::{DEFAULT_NAME, Session, SessionInfo, Status, short_id, truncate};
+use domain::tracker::{HookKind, Tracker};
 use domain::workspace::{folder_name, initials};
-use domain::workspans::WorkLog;
 use infrastructure::claude::{self, HookEvent, StatusReport};
 use infrastructure::git::{self, CommitLog, CommitPlace, DiffNote, DiffResult};
 use infrastructure::paths::{AppPaths, write_atomic};
@@ -115,9 +115,7 @@ pub struct Workspace {
     window: WorkspaceWindow,
     view: RefCell<TerminalView>,
     terminals: RefCell<HashMap<String, Arc<Terminal>>>,
-    status: RefCell<HashMap<String, Status>>,
-    info: RefCell<HashMap<String, SessionInfo>>,
-    work_log: RefCell<WorkLog>,
+    tracker: RefCell<Tracker>,
     active: RefCell<Option<String>>,
     outputs: Arc<Mutex<HashSet<String>>>,
     git: RefCell<GitState>,
@@ -142,9 +140,7 @@ impl Workspace {
                 config.terminal_font_size as f32,
             )),
             terminals: RefCell::new(HashMap::new()),
-            status: RefCell::new(HashMap::new()),
-            info: RefCell::new(HashMap::new()),
-            work_log: RefCell::new(WorkLog::default()),
+            tracker: RefCell::new(Tracker::default()),
             active: RefCell::new(None),
             outputs: Arc::new(Mutex::new(HashSet::new())),
             git: RefCell::new(GitState {
@@ -192,11 +188,11 @@ impl Workspace {
     }
 
     pub fn statuses(&self) -> Vec<Status> {
-        let status = self.status.borrow();
+        let tracker = self.tracker.borrow();
         self.sessions
             .tree()
             .iter()
-            .map(|item| status.get(&item.key).copied().unwrap_or_default())
+            .map(|item| tracker.state(&item.key).shown_status())
             .collect()
     }
 
@@ -255,11 +251,11 @@ impl Workspace {
     pub fn refresh_sessions(&self) {
         let tree = self.sessions.tree();
         let active = self.active.borrow().clone();
-        let status = self.status.borrow();
+        let tracker = self.tracker.borrow();
         let items: Vec<SessionItem> = tree
             .iter()
             .map(|item| {
-                let state = status.get(&item.key).copied().unwrap_or_default();
+                let state = tracker.state(&item.key).shown_status();
                 SessionItem {
                     key: item.key.clone().into(),
                     name: self.display_name(item),
@@ -284,13 +280,9 @@ impl Workspace {
             .and_then(|key| tree.iter().find(|item| &item.key == key));
         self.window.set_has_session(header.is_some());
         if let Some(item) = header {
-            let state = status.get(&item.key).copied().unwrap_or_default();
-            let info = self
-                .info
-                .borrow()
-                .get(&item.key)
-                .cloned()
-                .unwrap_or_default();
+            let session = tracker.state(&item.key);
+            let state = session.shown_status();
+            let info = session.info;
             self.window.set_header(SessionHeader {
                 key: item.key.clone().into(),
                 name: self.display_name(item),
@@ -318,7 +310,7 @@ impl Workspace {
             _ => SharedString::new(),
         };
         self.window.set_start_error(error_text);
-        drop(status);
+        drop(tracker);
 
         let texts = self.window.global::<Texts>();
         let mut options: Vec<SharedString> = vec![texts.invoke_all_changes()];
@@ -898,12 +890,8 @@ impl Workspace {
             return;
         }
         *self.active.borrow_mut() = Some(key.to_owned());
-        let state = self.status.borrow().get(key).copied().unwrap_or_default();
-        if state == Status::DoneInBackground {
-            self.status
-                .borrow_mut()
-                .insert(key.to_owned(), Status::Idle);
-        }
+        let state = self.tracker.borrow().status(key);
+        self.tracker.borrow_mut().seen(key, SystemTime::now());
         let terminal = self.terminals.borrow().get(key).cloned();
         self.view.borrow_mut().attach(terminal);
         if state == Status::NotStarted {
@@ -931,14 +919,7 @@ impl Workspace {
         let Some(item) = self.sessions.find(key) else {
             return;
         };
-        if self
-            .status
-            .borrow()
-            .get(key)
-            .copied()
-            .unwrap_or_default()
-            .is_running()
-        {
+        if self.tracker.borrow().status(key).is_running() {
             return;
         }
         let config = app.config();
@@ -982,9 +963,7 @@ impl Workspace {
                 self.terminals
                     .borrow_mut()
                     .insert(key.to_owned(), terminal.clone());
-                self.status
-                    .borrow_mut()
-                    .insert(key.to_owned(), Status::Idle);
+                self.tracker.borrow_mut().started(key);
                 self.start_error.borrow_mut().take();
                 if self.active.borrow().as_deref() == Some(key) {
                     self.view.borrow_mut().attach(Some(terminal));
@@ -997,31 +976,20 @@ impl Workspace {
 
     fn fail_start(&self, key: &str, detail: String) {
         *self.start_error.borrow_mut() = Some((key.to_owned(), detail));
-        self.status
-            .borrow_mut()
-            .insert(key.to_owned(), Status::Exited(-1));
+        self.tracker.borrow_mut().exited(key, -1, SystemTime::now());
         self.refresh_sessions();
     }
 
     fn on_exit(&self, key: &str, exit_code: i32) {
-        self.status
+        self.tracker
             .borrow_mut()
-            .insert(key.to_owned(), Status::Exited(exit_code));
-        self.work_log
-            .borrow_mut()
-            .record(key, false, SystemTime::now());
+            .exited(key, exit_code, SystemTime::now());
         self.view.borrow_mut().mark_dirty();
         self.refresh_sessions();
     }
 
     fn ask_remove(&self, key: &str) {
-        let running = self
-            .status
-            .borrow()
-            .get(key)
-            .copied()
-            .unwrap_or_default()
-            .is_running();
+        let running = self.tracker.borrow().status(key).is_running();
         if !running {
             self.remove(key);
             return;
@@ -1043,8 +1011,7 @@ impl Workspace {
             terminal.kill();
         }
         let _ = std::fs::remove_file(AppPaths::session_settings(&self.data_dir, key));
-        self.status.borrow_mut().remove(key);
-        self.info.borrow_mut().remove(key);
+        self.tracker.borrow_mut().forget(key);
         if let Err(error) = self.sessions.remove(key) {
             self.show_error("save-failed", &error.to_string());
         }
@@ -1121,31 +1088,18 @@ impl Workspace {
 
     pub fn on_hook(&self, event: HookEvent) {
         let key = event.key.clone();
-        let current = self.status.borrow().get(&key).copied().unwrap_or_default();
-        if matches!(current, Status::Exited(_) | Status::NotStarted) {
+        if !self.tracker.borrow().status(&key).is_running() {
             return;
         }
         let now = SystemTime::now();
-        let next = match event.event_name.as_str() {
-            "UserPromptSubmit" | "PreToolUse" | "PostToolUse" => Some(Status::Working),
-            "Stop" => Some(self.at_rest(&key, current)),
-            "Notification" => match event.notification_type.as_str() {
-                "idle_prompt" => Some(self.at_rest(&key, current)),
-                "permission_prompt" | "elicitation_dialog" | "agent_needs_input" => {
-                    Some(Status::NeedsInput)
-                }
-                _ => None,
-            },
-            _ => None,
-        };
-        if let Some(next) = next
-            && next != current
-        {
-            self.status.borrow_mut().insert(key.clone(), next);
-            self.work_log
-                .borrow_mut()
-                .record(&key, next == Status::Working, now);
-            self.announce(&key, current, next);
+        let change = HookKind::of(&event.event_name, &event.notification_type)
+            .and_then(|kind| self.tracker.borrow_mut().hook(&key, kind, now));
+        if let Some((before, _)) = change {
+            if self.looking_at(&key) {
+                self.tracker.borrow_mut().seen(&key, now);
+            }
+            let after = self.tracker.borrow().state(&key).shown_status();
+            self.announce(&key, before.shown_status(), after);
         }
         if event.event_name == "PostToolUse" && claude::is_edit_tool(&event.tool_name) {
             self.request_refresh();
@@ -1176,15 +1130,6 @@ impl Workspace {
         self.active.borrow().as_deref() == Some(key)
             && self.window.get_page() == "sessions"
             && util::window_has_focus(self.window.window())
-    }
-
-    /// Idle, or "finished in background" when the user looks elsewhere.
-    fn at_rest(&self, key: &str, current: Status) -> Status {
-        match current {
-            Status::Working if !self.looking_at(key) => Status::DoneInBackground,
-            Status::DoneInBackground => Status::DoneInBackground,
-            _ => Status::Idle,
-        }
     }
 
     /// A desktop notification when a session finished while the user looked
@@ -1261,12 +1206,9 @@ impl Workspace {
             context_size: report.context_window.context_window_size,
             cost_usd: report.cost.total_cost_usd,
         };
-        let changed = self.info.borrow().get(&report.key) != Some(&info);
-        if changed {
-            self.info.borrow_mut().insert(report.key.clone(), info);
-            if self.active.borrow().as_deref() == Some(report.key.as_str()) {
-                self.refresh_sessions();
-            }
+        let changed = self.tracker.borrow_mut().info(&report.key, info);
+        if changed && self.active.borrow().as_deref() == Some(report.key.as_str()) {
+            self.refresh_sessions();
         }
     }
 
@@ -1298,7 +1240,7 @@ impl Workspace {
                 .into_iter()
                 .map(|item| (item.key, item.claude_id))
                 .collect(),
-            work_log: self.work_log.borrow().clone(),
+            work_log: self.tracker.borrow().work_log().clone(),
         };
         let transcripts = app.transcripts.clone();
         let id = self.id.clone();

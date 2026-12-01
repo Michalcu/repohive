@@ -1,6 +1,6 @@
 //! Splitting a unified diff into lines for display.
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum LineKind {
     /// `diff --git`, `index`, `---`, `+++` and similar.
     Meta,
@@ -22,7 +22,7 @@ impl LineKind {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct DiffLine {
     pub kind: LineKind,
     pub text: String,

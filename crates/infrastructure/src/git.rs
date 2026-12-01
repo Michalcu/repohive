@@ -70,7 +70,7 @@ pub fn run(repo: &Path, args: &[&str]) -> Result<Vec<u8>, GitError> {
     Ok(output.stdout)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Repo {
     pub path: PathBuf,
     /// Relative to the workspace, `/` separated; empty for the root.
@@ -175,7 +175,7 @@ pub fn slash_path(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct RepoState {
     pub repo: Repo,
     pub status: RepoStatus,
@@ -255,7 +255,7 @@ pub fn glob_set(patterns: &[String]) -> GlobSet {
     builder.build().unwrap_or_else(|_| GlobSet::empty())
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct IgnoredFile {
     pub path: String,
     pub modified: SystemTime,
@@ -334,14 +334,14 @@ pub fn recent_ignored(
     found
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct DiffResult {
     pub lines: Vec<DiffLine>,
     /// Said instead of a diff (binary or large files) or after a cut one.
     pub note: Option<DiffNote>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum DiffNote {
     Binary,
     TooLarge(u64),
@@ -422,7 +422,7 @@ fn whole_file(repo: &Path, rel: &str) -> DiffResult {
 }
 
 /// Where a commit is with respect to the upstream branch.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum CommitPlace {
     /// Only local; a push would send it.
     Local,
@@ -431,7 +431,7 @@ pub enum CommitPlace {
     Shared,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Commit {
     pub hash: String,
     pub parents: Vec<String>,
@@ -442,7 +442,7 @@ pub struct Commit {
     pub place: CommitPlace,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CommitLog {
     pub commits: Vec<Commit>,
     pub graph: Vec<GraphRow>,
@@ -450,7 +450,7 @@ pub struct CommitLog {
 }
 
 /// Local and remote branches of a repository, sorted.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Branches {
     pub local: Vec<String>,
     pub remote: Vec<String>,
