@@ -14,7 +14,7 @@ pub fn notify(summary: String, body: String, on_click: impl FnOnce() + Send + 's
             notification
                 .appname("RepoHive")
                 .summary(&summary)
-                .body(&body);
+                .body(&body_text(&body));
             #[cfg(all(unix, not(target_os = "macos")))]
             notification
                 .icon("repohive")
@@ -41,6 +41,18 @@ pub fn notify(summary: String, body: String, on_click: impl FnOnce() + Send + 's
         });
     if let Err(error) = spawned {
         tracing::debug!("notification thread not started: {error}");
+    }
+}
+
+/// The body of a notification. Linux notification servers read a subset of
+/// HTML there, and the text comes from session titles and folder names.
+fn body_text(text: &str) -> String {
+    if cfg!(all(unix, not(target_os = "macos"))) {
+        text.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+    } else {
+        text.to_owned()
     }
 }
 
@@ -231,5 +243,17 @@ mod taskbar {
                 }
             })
             .flatten()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    #[cfg(all(unix, not(target_os = "macos")))]
+    fn escapes_markup_in_the_body() {
+        assert_eq!(
+            super::body_text("<a href=\"x\">a & b</a>"),
+            "&lt;a href=\"x\"&gt;a &amp; b&lt;/a&gt;"
+        );
     }
 }

@@ -518,7 +518,9 @@ fn url_at<T: alacritty_terminal::event::EventListener>(
         return None;
     }
     if let Some(link) = grid[point.line][point.column].hyperlink() {
-        return Some(link.uri().to_owned());
+        // Other schemes (file:, smb:, application handlers) could act on
+        // this computer on behalf of whatever printed the link.
+        return is_web_link(link.uri()).then(|| link.uri().to_owned());
     }
     let wraps = |line: Line| {
         grid[line][Column(columns - 1)]
@@ -555,6 +557,12 @@ fn find_url(text: &[char], column: usize) -> Option<String> {
         .into_iter()
         .find(|(start, end)| (*start..*end).contains(&column))
         .map(|(start, end)| text[start..end].iter().collect())
+}
+
+/// Whether a link may be opened: only http and https addresses.
+pub fn is_web_link(uri: &str) -> bool {
+    let lower = uri.get(..8).unwrap_or(uri).to_ascii_lowercase();
+    lower.starts_with("https://") || lower.starts_with("http://")
 }
 
 /// The http(s) addresses in a line of text, as `start..end` character ranges.
@@ -636,6 +644,19 @@ mod tests {
             Some("https://example.org/x")
         );
         assert_eq!(url_at(&term, Point::new(Line(0), Column(1))), None);
+
+        let term = screen(40, b"\x1b]8;;file:///etc/passwd\x1b\\open me\x1b]8;;\x1b\\");
+        assert_eq!(url_at(&term, Point::new(Line(0), Column(2))), None);
+    }
+
+    #[test]
+    fn opens_only_web_links() {
+        assert!(super::is_web_link("https://example.org"));
+        assert!(super::is_web_link("HTTP://example.org"));
+        assert!(!super::is_web_link("file:///etc/passwd"));
+        assert!(!super::is_web_link("smb://server/share"));
+        assert!(!super::is_web_link("vscode://open?x"));
+        assert!(!super::is_web_link("http:"));
     }
 
     #[test]

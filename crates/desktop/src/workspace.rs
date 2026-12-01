@@ -799,7 +799,9 @@ impl Workspace {
                 Err(error) => self.show_error("clipboard", &error),
             },
             Request::OpenUrl(url) => {
-                let _ = open::that_detached(url);
+                if crate::terminal::is_web_link(&url) {
+                    let _ = open::that_detached(url);
+                }
             }
         }
     }

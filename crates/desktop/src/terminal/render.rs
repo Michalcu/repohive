@@ -224,6 +224,7 @@ pub fn render(screen: &Screen, fonts: &mut FontSet, frame: &mut Frame, overlay: 
     for indexed in content.display_iter {
         let cell = indexed.cell;
         if let Some(link) = cell.hyperlink()
+            && super::is_web_link(link.uri())
             && !cell.flags.contains(Flags::WIDE_CHAR_SPACER)
         {
             let cells = if cell.flags.contains(Flags::WIDE_CHAR) {
