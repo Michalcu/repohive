@@ -13,13 +13,13 @@ use domain::workspace::workspace_id;
 use infrastructure::claude::{self, TranscriptIndex};
 use infrastructure::git;
 use infrastructure::overview::{self, OverviewRequest};
-use infrastructure::paths::write_atomic;
 use protocol::{
     Event, OverviewQuery, Request, Response, StartSession, StartTerminal, TranscriptItem,
     WorkspaceInfo,
 };
 
 use crate::daemon::Daemon;
+use crate::paths::write_private;
 
 pub struct WorkspaceEntry {
     path: PathBuf,
@@ -131,7 +131,7 @@ impl Daemon {
                 .context("unknown workspace")?
                 .tree_file()
         };
-        write_atomic(&file, tree.as_bytes())?;
+        write_private(&file, tree.as_bytes())?;
         self.broadcast(
             workspace,
             Some(client),
@@ -162,7 +162,7 @@ impl Daemon {
         let hook = format!("{executable} hook {} {}", start.workspace, start.key);
         let status = format!("{executable} statusline {} {}", start.workspace, start.key);
         let settings = claude::command_session_settings(&hook, &status);
-        write_atomic(&settings_file, &serde_json::to_vec_pretty(&settings)?)?;
+        write_private(&settings_file, &serde_json::to_vec_pretty(&settings)?)?;
 
         let mut args = if claude::transcript_exists(&project_dir, &start.claude_id) {
             vec!["--resume".to_owned(), start.claude_id.clone()]

@@ -43,6 +43,29 @@ fn state_dir(test: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!("rh-agent-it-{test}-{}", std::process::id()))
 }
 
+/// Ends the daemon of a test's state folder and removes the folder, also
+/// when the test fails.
+struct Cleanup(std::path::PathBuf);
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        let locks = std::fs::read_dir(self.0.join("repohive-agent"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path().join("agent.lock"));
+        for lock in locks {
+            if let Some(pid) = std::fs::read_to_string(lock)
+                .ok()
+                .and_then(|text| text.trim().parse::<i32>().ok())
+            {
+                let _ = Command::new("kill").arg(pid.to_string()).status();
+            }
+        }
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 impl Connection {
     fn open(banner: bool, state: &std::path::Path, env: &[(&str, &str)]) -> Connection {
         let nonce = format!("n{}", std::process::id());
@@ -259,6 +282,7 @@ fn attach(connection: &mut Connection, key: &str) -> u32 {
 fn terminals_outlive_connections() {
     let state = state_dir("terminals");
     let _ = std::fs::remove_dir_all(&state);
+    let _cleanup = Cleanup(state.clone());
     let key = format!("it-{}", std::process::id());
 
     let mut first = Connection::open(true, &state, &[]);
@@ -373,6 +397,7 @@ fn workspace_sessions_report_their_state() {
     }
     let state = state_dir("workspace");
     let _ = std::fs::remove_dir_all(&state);
+    let _cleanup = Cleanup(state.clone());
     let root = state.join("project");
     let claude_config = state.join("claude");
     std::fs::create_dir_all(&root).unwrap();

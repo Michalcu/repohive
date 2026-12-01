@@ -74,6 +74,8 @@ pub struct Daemon {
 pub fn run() -> anyhow::Result<()> {
     let paths = AgentPaths::resolve()?;
     paths.prepare()?;
+    // Data of earlier versions was written with the user's umask.
+    make_private(&paths.dir.join("workspaces"));
     let lock = File::options()
         .create(true)
         .truncate(false)
@@ -87,6 +89,9 @@ pub fn run() -> anyhow::Result<()> {
         log!("another agent is running");
         return Ok(());
     }
+    // Who holds the lock, for people and tests that need to stop the agent.
+    let _ = lock.set_len(0);
+    let _ = (&lock).write_all(format!("{}\n", std::process::id()).as_bytes());
     // SAFETY: changing the disposition of SIGHUP has no preconditions; the
     // agent must not end when the session that started it goes away.
     unsafe {
@@ -603,6 +608,24 @@ fn peer_uid(stream: &UnixStream) -> Option<u32> {
     // SAFETY: both pointers are valid for writing.
     let result = unsafe { libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) };
     (result == 0).then_some(uid)
+}
+
+/// Makes a folder of agent data and everything in it private.
+fn make_private(dir: &std::path::Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+    for entry in entries.flatten() {
+        let path = entry.path();
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() => make_private(&path),
+            Ok(kind) if kind.is_file() => {
+                let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Reads the line the daemon sends first: version, lowest and highest

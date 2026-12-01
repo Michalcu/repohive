@@ -57,6 +57,35 @@ impl AgentPaths {
     }
 }
 
+/// Writes a file of the agent's own data: folders 0700, the file 0600,
+/// replaced atomically. Existing folders and files are made private too.
+pub fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let dir = path
+        .parent()
+        .ok_or_else(|| std::io::Error::other("no folder"))?;
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)?;
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    let name = path
+        .file_name()
+        .ok_or_else(|| std::io::Error::other("no file name"))?;
+    let temporary = dir.join(format!(".{}.tmp", name.to_string_lossy()));
+    let mut file = fs::File::options()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&temporary)?;
+    file.set_permissions(fs::Permissions::from_mode(0o600))?;
+    file.write_all(data)?;
+    file.sync_all()?;
+    fs::rename(&temporary, path)
+}
+
 /// Refuses a folder that another user owns or could write to.
 pub fn check_private(dir: &Path) -> anyhow::Result<()> {
     let metadata =
@@ -113,6 +142,22 @@ mod tests {
         assert_eq!(safe_name("../../etc"), ".._.._etc");
         assert_eq!(safe_name(".."), "host");
         assert_eq!(safe_name(""), "host");
+    }
+
+    #[test]
+    fn private_files_are_private() {
+        let root = std::env::temp_dir().join(format!("rh-private-{}", std::process::id()));
+        let file = root.join("a/b/data.json");
+        write_private(&file, b"one").unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+        write_private(&file, b"two").unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"two");
+        assert_eq!(fs::metadata(&file).unwrap().mode() & 0o777, 0o600);
+        assert_eq!(
+            fs::metadata(root.join("a/b")).unwrap().mode() & 0o777,
+            0o700
+        );
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
