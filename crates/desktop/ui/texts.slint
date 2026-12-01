@@ -5,6 +5,14 @@ export global Texts {
         return @tr("New session");
     }
 
+    public pure function notify-waiting(workspace: string) -> string {
+        return @tr("Waiting for you · {}", workspace);
+    }
+
+    public pure function notify-finished(workspace: string) -> string {
+        return @tr("Finished in background · {}", workspace);
+    }
+
     public pure function remove-question(name: string) -> string {
         return @tr("Session \"{}\" is running. Removing it ends its terminal; the conversation stays on disk and can be returned from Hidden sessions.", name);
     }

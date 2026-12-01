@@ -169,6 +169,14 @@ export component SettingsDialog inherits Modal {
                     current-index <=> root.data.language;
                 }
             }
+            Field {
+                label: @tr("Notifications");
+                hint: @tr("The number of waiting sessions also shows on the app icon, where the desktop supports it.");
+                CheckBox {
+                    text: @tr("Notify when a session finishes or waits for you");
+                    checked <=> root.data.notifications;
+                }
+            }
             HorizontalLayout {
                 spacing: Theme.base;
                 Field {

@@ -24,6 +24,10 @@ repositories at once. It works just as well with a single repository or a folder
   finished in background, ended. States differ by shape and text, not only by color. The
   terminal header shows the session ID (a click copies it), model, effort, context use (with a
   warning from 80 %) and cost.
+- **Notifications.** A desktop notification when a session finishes while you look elsewhere or
+  waits for you (a click shows it). The number of waiting sessions appears on the app icon in
+  docks that support it (GNOME docks, KDE Plasma) and as a dot on the Windows taskbar; on X11
+  and Windows the window button also asks for attention. Can be turned off in Settings.
 - **Hidden sessions.** Conversations of the workspace that are not in the tree, including
   those started outside RepoHive, searchable by name and first message. Choosing one returns it
   to the tree and resumes it.

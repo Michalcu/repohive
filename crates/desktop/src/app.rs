@@ -213,6 +213,33 @@ impl App {
             workspace.kill_all();
         }
         self.refresh_home();
+        self.update_badge();
+    }
+
+    /// The number of sessions that wait for the user (a question, a
+    /// permission, or work finished while they looked elsewhere) on the
+    /// application icon.
+    pub fn update_badge(&self) {
+        let workspaces: Vec<Rc<Workspace>> = self.workspaces.borrow().values().cloned().collect();
+        let count = workspaces
+            .iter()
+            .flat_map(|workspace| workspace.statuses())
+            .filter(|status| matches!(status, Status::NeedsInput | Status::DoneInBackground))
+            .count() as u32;
+        let mut windows: Vec<&slint::Window> = workspaces
+            .iter()
+            .map(|workspace| workspace.window().window())
+            .collect();
+        let home = self.home.borrow();
+        if let Some(home) = home.as_ref() {
+            windows.push(home.window());
+        }
+        if count == 0 {
+            for window in &windows {
+                crate::attention::request_attention(window, false);
+            }
+        }
+        crate::attention::set_badge(count, &windows);
     }
 
     pub fn show_home(self: &Rc<Self>) {

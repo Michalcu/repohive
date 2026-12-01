@@ -60,6 +60,15 @@ which is how the wheel speed setting works; `CLAUDE_CODE_SCROLL_SPEED` is fixed 
 - When Claude Code switches a session to a new ID (`/clear`, a fork), the hook payload carries
   the new ID and the tree item follows it.
 
+## Attention
+
+`desktop::attention` turns state changes into signals for the user. A session that finished
+while the user looked elsewhere, or waits for a question or permission, gets a desktop
+notification (`notify-rust`; clicking it shows the session) unless its terminal is in front of
+the user, and its window asks for attention (X11 urgency hint, Windows taskbar flash). The
+number of such sessions goes to the launcher icon through the Unity launcher API (a D-Bus signal
+for `application://repohive.desktop`) and to an overlay icon on the Windows taskbar.
+
 ## Git
 
 `infrastructure::git::run` is the only place that starts git. It refuses any subcommand except

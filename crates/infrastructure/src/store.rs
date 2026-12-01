@@ -52,6 +52,8 @@ pub struct Config {
     /// "" (system), "en" or "cs".
     pub language: String,
     pub side_panel_width: f32,
+    /// A desktop notification when a session finishes or waits for the user.
+    pub notifications: bool,
     /// `None` in configurations from before the choice existed; filled in
     /// when the configuration is loaded.
     #[serde(default)]
@@ -81,6 +83,7 @@ impl Default for Config {
             terminal_font: String::new(),
             language: String::new(),
             side_panel_width: 360.0,
+            notifications: true,
             update_source: Some(UpdateSource::Github),
             update_server: String::new(),
             workspaces: Vec::new(),

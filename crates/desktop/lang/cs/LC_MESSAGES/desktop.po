@@ -477,3 +477,18 @@ msgstr "Odebrat session"
 
 msgid "Remove"
 msgstr "Odebrat"
+
+msgid "Waiting for you · {}"
+msgstr "Čeká na vás · {}"
+
+msgid "Finished in background · {}"
+msgstr "Dopracovala na pozadí · {}"
+
+msgid "Notifications"
+msgstr "Upozornění"
+
+msgid "The number of waiting sessions also shows on the app icon, where the desktop supports it."
+msgstr "Počet čekajících sessions se ukazuje i na ikoně aplikace, pokud to prostředí podporuje."
+
+msgid "Notify when a session finishes or waits for you"
+msgstr "Upozornit, když session dopracuje nebo čeká na vás"

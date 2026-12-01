@@ -332,6 +332,7 @@ impl Workspace {
         self.window.set_git_filter_index(filter as i32);
         if let Some(app) = self.app() {
             app.refresh_home();
+            app.update_badge();
         }
     }
 
@@ -1142,6 +1143,7 @@ impl Workspace {
             self.work_log
                 .borrow_mut()
                 .record(&key, next == Status::Working, now);
+            self.announce(&key, current, next);
         }
         if event.event_name == "PostToolUse" && claude::is_edit_tool(&event.tool_name) {
             self.request_refresh();
@@ -1167,16 +1169,59 @@ impl Workspace {
         self.refresh_sessions();
     }
 
+    /// Whether the user has the session's terminal in front of them.
+    fn looking_at(&self, key: &str) -> bool {
+        self.active.borrow().as_deref() == Some(key)
+            && self.window.get_page() == "sessions"
+            && util::window_has_focus(self.window.window())
+    }
+
     /// Idle, or "finished in background" when the user looks elsewhere.
     fn at_rest(&self, key: &str, current: Status) -> Status {
-        let looking = self.active.borrow().as_deref() == Some(key)
-            && self.window.get_page() == "sessions"
-            && util::window_has_focus(self.window.window());
         match current {
-            Status::Working if !looking => Status::DoneInBackground,
+            Status::Working if !self.looking_at(key) => Status::DoneInBackground,
             Status::DoneInBackground => Status::DoneInBackground,
             _ => Status::Idle,
         }
+    }
+
+    /// A desktop notification when a session finished while the user looked
+    /// elsewhere, or waits for them; clicking it shows the session.
+    fn announce(&self, key: &str, current: Status, next: Status) {
+        let finished = current == Status::Working && next == Status::DoneInBackground;
+        let waiting = next == Status::NeedsInput;
+        if !(finished || waiting) || self.looking_at(key) {
+            return;
+        }
+        crate::attention::request_attention(self.window.window(), true);
+        let Some(app) = self.app() else { return };
+        if !app.config().notifications {
+            return;
+        }
+        let Some(item) = self.sessions.find(key) else {
+            return;
+        };
+        let texts = self.window.global::<Texts>();
+        let workspace = folder_name(&self.path_text);
+        let body = if waiting {
+            texts.invoke_notify_waiting(workspace.into())
+        } else {
+            texts.invoke_notify_finished(workspace.into())
+        };
+        let key = key.to_owned();
+        crate::attention::notify(self.display_name(&item).into(), body.into(), move || {
+            post(move |app| {
+                if let Some(workspace) = app.workspace_of(&key) {
+                    workspace.reveal(&key);
+                }
+            });
+        });
+    }
+
+    /// Brings the window forward with a session shown.
+    pub fn reveal(&self, key: &str) {
+        self.bring_forward();
+        self.select(key, true);
     }
 
     /// Keeps the tree item on its conversation when Claude Code switches to
@@ -1897,6 +1942,7 @@ impl Workspace {
                 _ => 0,
             },
             update_server: config.update_server.into(),
+            notifications: config.notifications,
         });
         crate::updates_ui::show_state(&app, &self.window);
         self.window.set_settings_visible(true);
@@ -1932,6 +1978,7 @@ impl Workspace {
                 2 => "cs".to_owned(),
                 _ => String::new(),
             };
+            config.notifications = data.notifications;
             config.update_server = data.update_server.trim().to_owned();
             config.update_source = Some(match data.update_source {
                 1 => UpdateSource::Server,
