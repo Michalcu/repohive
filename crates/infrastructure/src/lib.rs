@@ -5,6 +5,8 @@ pub mod claude;
 pub mod git;
 pub mod paths;
 pub mod pty;
+pub mod snapshot;
 pub mod store;
 pub mod terminal;
+#[cfg(feature = "updates")]
 pub mod updates;

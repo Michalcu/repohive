@@ -1,0 +1,554 @@
+//! The long-running agent: it owns the terminals, so they keep running while
+//! no client is connected, and serves clients over a Unix socket that only
+//! the same user can use.
+//!
+//! Every client has a bounded queue. Output that does not fit marks the
+//! client as behind on that terminal; once its queue is empty it gets a
+//! fresh snapshot of the screen instead of the output it missed. A slow
+//! connection therefore never holds up a program, and a newly attached
+//! client takes the same path: it starts "behind".
+
+use std::collections::HashMap;
+use std::fs::{self, File};
+use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{RecvTimeoutError, SyncSender, TryRecvError, TrySendError, sync_channel};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, bail};
+use infrastructure::pty::StartSpec;
+use infrastructure::snapshot::{SNAPSHOT_HISTORY, ScreenSnapshot};
+use infrastructure::terminal::{GridSize, Terminal, TerminalListener};
+use protocol::{
+    AgentMessage, ClientMessage, Event, Frame, PROTOCOL_VERSION, Request, Response, StartTerminal,
+    TerminalInfo, read_frame, write_frame,
+};
+
+use crate::paths::{AgentPaths, uid};
+use crate::{host, log};
+
+/// Frames waiting for one client.
+const QUEUE_FRAMES: usize = 256;
+/// The agent ends after this long without terminals and clients.
+const IDLE_EXIT: Duration = Duration::from_secs(30 * 60);
+
+struct Entry {
+    terminal: Arc<Terminal>,
+    exit_code: Option<i32>,
+}
+
+struct Subscriber {
+    client: u64,
+    channel: u32,
+    sender: SyncSender<Frame>,
+    behind: Arc<AtomicBool>,
+}
+
+struct Attachment {
+    key: String,
+    terminal: Arc<Terminal>,
+    behind: Arc<AtomicBool>,
+}
+
+type Attachments = Arc<Mutex<HashMap<u32, Attachment>>>;
+
+pub struct Daemon {
+    paths: AgentPaths,
+    terminals: Mutex<HashMap<String, Entry>>,
+    /// Lock order: a terminal's screen, then this.
+    subscribers: Mutex<HashMap<String, Vec<Subscriber>>>,
+    clients: Mutex<HashMap<u64, SyncSender<Frame>>>,
+    next_client: AtomicU64,
+    last_activity: Mutex<Instant>,
+}
+
+pub fn run() -> anyhow::Result<()> {
+    let paths = AgentPaths::resolve()?;
+    paths.prepare()?;
+    let lock = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .open(&paths.lock)
+        .context("could not open the lock file")?;
+    // SAFETY: flock on a file descriptor that stays open; it fails with
+    // EWOULDBLOCK when another agent holds the lock.
+    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        log!("another agent is running");
+        return Ok(());
+    }
+    // SAFETY: changing the disposition of SIGHUP has no preconditions; the
+    // agent must not end when the session that started it goes away.
+    unsafe {
+        libc::signal(libc::SIGHUP, libc::SIG_IGN);
+    }
+    let _ = fs::remove_file(&paths.socket);
+    let listener = UnixListener::bind(&paths.socket)
+        .with_context(|| format!("could not listen on {}", paths.socket.display()))?;
+    fs::set_permissions(&paths.socket, fs::Permissions::from_mode(0o600))?;
+    log!("agent {} listening", env!("CARGO_PKG_VERSION"));
+
+    let daemon = Arc::new(Daemon {
+        paths,
+        terminals: Mutex::new(HashMap::new()),
+        subscribers: Mutex::new(HashMap::new()),
+        clients: Mutex::new(HashMap::new()),
+        next_client: AtomicU64::new(1),
+        last_activity: Mutex::new(Instant::now()),
+    });
+    {
+        let daemon = daemon.clone();
+        std::thread::Builder::new()
+            .name("idle".into())
+            .spawn(move || daemon.watch_idle())?;
+    }
+    for stream in listener.incoming() {
+        let Ok(stream) = stream else { continue };
+        if peer_uid(&stream) != Some(uid()) {
+            log!("refused a connection from another user");
+            continue;
+        }
+        let daemon = daemon.clone();
+        let _ = std::thread::Builder::new()
+            .name("client".into())
+            .spawn(move || daemon.serve(stream));
+    }
+    drop(lock);
+    Ok(())
+}
+
+impl Daemon {
+    fn touch(&self) {
+        *self.last_activity.lock().expect("activity poisoned") = Instant::now();
+    }
+
+    fn watch_idle(&self) {
+        loop {
+            std::thread::sleep(Duration::from_secs(60));
+            let running = self
+                .terminals
+                .lock()
+                .expect("terminals poisoned")
+                .values()
+                .any(|entry| entry.exit_code.is_none());
+            let clients = !self.clients.lock().expect("clients poisoned").is_empty();
+            if running || clients {
+                self.touch();
+                continue;
+            }
+            let idle = self
+                .last_activity
+                .lock()
+                .expect("activity poisoned")
+                .elapsed();
+            if idle >= IDLE_EXIT {
+                log!("idle, ending");
+                self.exit();
+            }
+        }
+    }
+
+    fn exit(&self) -> ! {
+        for entry in self.terminals.lock().expect("terminals poisoned").values() {
+            entry.terminal.kill();
+        }
+        let _ = fs::remove_file(&self.paths.socket);
+        std::process::exit(0);
+    }
+
+    fn serve(self: Arc<Self>, stream: UnixStream) {
+        self.touch();
+        let client = self.next_client.fetch_add(1, Ordering::Relaxed);
+        if let Err(error) = self.clone().serve_client(client, stream) {
+            log!("client {client}: {error:#}");
+        }
+        self.clients
+            .lock()
+            .expect("clients poisoned")
+            .remove(&client);
+        for list in self
+            .subscribers
+            .lock()
+            .expect("subscribers poisoned")
+            .values_mut()
+        {
+            list.retain(|subscriber| subscriber.client != client);
+        }
+        self.touch();
+    }
+
+    fn serve_client(self: Arc<Self>, client: u64, stream: UnixStream) -> anyhow::Result<()> {
+        let mut writer = stream.try_clone()?;
+        writer.write_all(
+            format!(
+                "{} {} {}\n",
+                env!("CARGO_PKG_VERSION"),
+                PROTOCOL_VERSION,
+                PROTOCOL_VERSION
+            )
+            .as_bytes(),
+        )?;
+        let (sender, receiver) = sync_channel::<Frame>(QUEUE_FRAMES);
+        self.clients
+            .lock()
+            .expect("clients poisoned")
+            .insert(client, sender.clone());
+        let attachments: Attachments = Arc::new(Mutex::new(HashMap::new()));
+        {
+            let attachments = attachments.clone();
+            std::thread::Builder::new()
+                .name("client-writer".into())
+                .spawn(move || {
+                    let _ = write_loop(writer, receiver, attachments);
+                })?;
+        }
+
+        let mut reader = BufReader::new(stream);
+        let mut next_channel = 1u32;
+        while let Some(frame) = read_frame(&mut reader)? {
+            match frame {
+                Frame::Control(data) => {
+                    let ClientMessage::Request { id, request } = Frame::parse_control(&data)?;
+                    let shutdown = request == Request::Shutdown;
+                    let mut pending = None;
+                    let result = self
+                        .handle(
+                            client,
+                            request,
+                            &sender,
+                            &attachments,
+                            &mut next_channel,
+                            &mut pending,
+                        )
+                        .map_err(|error| format!("{error:#}"));
+                    let answer = AgentMessage::Response { id, result };
+                    if sender.send(Frame::control(&answer)).is_err() {
+                        break;
+                    }
+                    // Registered after the answer is queued, so that the
+                    // snapshot follows the answer that names its channel.
+                    if let Some((channel, attachment)) = pending {
+                        attachments
+                            .lock()
+                            .expect("attachments poisoned")
+                            .insert(channel, attachment);
+                    }
+                    if shutdown {
+                        std::thread::sleep(Duration::from_millis(200));
+                        self.exit();
+                    }
+                }
+                Frame::Input { channel, data } => {
+                    let terminal = attachments
+                        .lock()
+                        .expect("attachments poisoned")
+                        .get(&channel)
+                        .map(|attachment| attachment.terminal.clone());
+                    if let Some(terminal) = terminal {
+                        let _ = terminal.write(&data);
+                    }
+                }
+                Frame::Output { .. } | Frame::Snapshot { .. } => bail!("unexpected frame"),
+            }
+        }
+        Ok(())
+    }
+
+    fn handle(
+        self: &Arc<Self>,
+        client: u64,
+        request: Request,
+        sender: &SyncSender<Frame>,
+        attachments: &Attachments,
+        next_channel: &mut u32,
+        pending: &mut Option<(u32, Attachment)>,
+    ) -> anyhow::Result<Response> {
+        Ok(match request {
+            Request::Hello => Response::Hello(host::info()),
+            Request::ListDir { path } => Response::Dir(host::list_dir(&path)?),
+            Request::Start(start) => {
+                self.start(start)?;
+                Response::Done
+            }
+            Request::Attach { key } => {
+                let terminal = self
+                    .terminals
+                    .lock()
+                    .expect("terminals poisoned")
+                    .get(&key)
+                    .map(|entry| entry.terminal.clone())
+                    .with_context(|| format!("no terminal {key}"))?;
+                let channel = *next_channel;
+                *next_channel += 1;
+                // Behind from the start: output is held back until the
+                // writer has sent a snapshot, after the answer below.
+                let behind = Arc::new(AtomicBool::new(true));
+                self.subscribers
+                    .lock()
+                    .expect("subscribers poisoned")
+                    .entry(key.clone())
+                    .or_default()
+                    .push(Subscriber {
+                        client,
+                        channel,
+                        sender: sender.clone(),
+                        behind: behind.clone(),
+                    });
+                *pending = Some((
+                    channel,
+                    Attachment {
+                        key,
+                        terminal,
+                        behind,
+                    },
+                ));
+                Response::Attached { channel }
+            }
+            Request::Detach { channel } => {
+                let removed = attachments
+                    .lock()
+                    .expect("attachments poisoned")
+                    .remove(&channel);
+                if let Some(attachment) = removed
+                    && let Some(list) = self
+                        .subscribers
+                        .lock()
+                        .expect("subscribers poisoned")
+                        .get_mut(&attachment.key)
+                {
+                    list.retain(|s| !(s.client == client && s.channel == channel));
+                }
+                Response::Done
+            }
+            Request::Resize {
+                channel,
+                cols,
+                rows,
+            } => {
+                let terminal = attachments
+                    .lock()
+                    .expect("attachments poisoned")
+                    .get(&channel)
+                    .map(|attachment| attachment.terminal.clone())
+                    .context("not attached")?;
+                terminal.resize(GridSize { cols, rows });
+                Response::Done
+            }
+            Request::Kill { key } => {
+                if let Some(entry) = self.terminals.lock().expect("terminals poisoned").get(&key) {
+                    entry.terminal.kill();
+                }
+                Response::Done
+            }
+            Request::ListTerminals => {
+                let terminals = self.terminals.lock().expect("terminals poisoned");
+                let mut list: Vec<TerminalInfo> = terminals
+                    .iter()
+                    .map(|(key, entry)| TerminalInfo {
+                        key: key.clone(),
+                        running: entry.exit_code.is_none(),
+                        exit_code: entry.exit_code,
+                    })
+                    .collect();
+                list.sort_by(|a, b| a.key.cmp(&b.key));
+                Response::Terminals { terminals: list }
+            }
+            Request::Shutdown => Response::Done,
+        })
+    }
+
+    fn start(self: &Arc<Self>, start: StartTerminal) -> anyhow::Result<()> {
+        let mut terminals = self.terminals.lock().expect("terminals poisoned");
+        if let Some(entry) = terminals.get(&start.key)
+            && entry.exit_code.is_none()
+        {
+            return Ok(());
+        }
+        let spec = StartSpec {
+            command: start.command,
+            args: start.args,
+            env: start.env,
+            dir: PathBuf::from(&start.dir),
+            cols: start.cols,
+            rows: start.rows,
+        };
+        let listener: Arc<dyn TerminalListener> = self.clone();
+        let terminal = Terminal::spawn(&start.key, &spec, listener)?;
+        terminals.insert(
+            start.key,
+            Entry {
+                terminal: Arc::new(terminal),
+                exit_code: None,
+            },
+        );
+        Ok(())
+    }
+}
+
+impl TerminalListener for Daemon {
+    fn output(&self, _key: &str) {}
+
+    fn data(&self, key: &str, data: &[u8]) {
+        let mut subscribers = self.subscribers.lock().expect("subscribers poisoned");
+        let Some(list) = subscribers.get_mut(key) else {
+            return;
+        };
+        list.retain(|subscriber| {
+            if subscriber.behind.load(Ordering::Acquire) {
+                return true;
+            }
+            let frame = Frame::Output {
+                channel: subscriber.channel,
+                data: data.to_vec(),
+            };
+            match subscriber.sender.try_send(frame) {
+                Ok(()) => true,
+                Err(TrySendError::Full(_)) => {
+                    subscriber.behind.store(true, Ordering::Release);
+                    true
+                }
+                Err(TrySendError::Disconnected(_)) => false,
+            }
+        });
+    }
+
+    fn exited(&self, key: &str, exit_code: i32) {
+        if let Some(entry) = self
+            .terminals
+            .lock()
+            .expect("terminals poisoned")
+            .get_mut(key)
+        {
+            entry.exit_code = Some(exit_code);
+        }
+        let event = Frame::control(&AgentMessage::Event {
+            event: Event::Exited {
+                key: key.to_owned(),
+                code: exit_code,
+            },
+        });
+        let clients: Vec<SyncSender<Frame>> = self
+            .clients
+            .lock()
+            .expect("clients poisoned")
+            .values()
+            .cloned()
+            .collect();
+        for client in clients {
+            let _ = client.send(event.clone());
+        }
+        self.touch();
+    }
+}
+
+/// Writes queued frames; when the queue runs empty, sends snapshots to
+/// terminals the client fell behind on.
+fn write_loop(
+    stream: UnixStream,
+    receiver: std::sync::mpsc::Receiver<Frame>,
+    attachments: Attachments,
+) -> io::Result<()> {
+    let mut out = BufWriter::new(stream);
+    let mut last_snapshots: HashMap<u32, Instant> = HashMap::new();
+    loop {
+        let frame = match receiver.try_recv() {
+            Ok(frame) => frame,
+            Err(TryRecvError::Disconnected) => return Ok(()),
+            Err(TryRecvError::Empty) => {
+                catch_up(&mut out, &attachments, &mut last_snapshots)?;
+                out.flush()?;
+                match receiver.recv_timeout(Duration::from_millis(100)) {
+                    Ok(frame) => frame,
+                    Err(RecvTimeoutError::Timeout) => continue,
+                    Err(RecvTimeoutError::Disconnected) => return Ok(()),
+                }
+            }
+        };
+        write_frame(&mut out, &frame)?;
+    }
+}
+
+/// While a program floods its terminal, a client that fell behind gets a
+/// snapshot at most this often; otherwise once the output pauses.
+const CATCH_UP_INTERVAL: Duration = Duration::from_secs(1);
+const OUTPUT_PAUSE: Duration = Duration::from_millis(100);
+
+fn catch_up(
+    out: &mut impl Write,
+    attachments: &Attachments,
+    last_snapshots: &mut HashMap<u32, Instant>,
+) -> io::Result<()> {
+    let behind: Vec<(u32, Arc<Terminal>, Arc<AtomicBool>)> = attachments
+        .lock()
+        .expect("attachments poisoned")
+        .iter()
+        .filter(|(_, attachment)| attachment.behind.load(Ordering::Acquire))
+        .map(|(channel, a)| (*channel, a.terminal.clone(), a.behind.clone()))
+        .collect();
+    for (channel, terminal, flag) in behind {
+        let recent = last_snapshots
+            .get(&channel)
+            .is_some_and(|at| at.elapsed() < CATCH_UP_INTERVAL);
+        if recent && terminal.last_output().elapsed() < OUTPUT_PAUSE {
+            continue;
+        }
+        last_snapshots.insert(channel, Instant::now());
+        let data = {
+            let screen = terminal.screen().lock().expect("screen poisoned");
+            let data = ScreenSnapshot::of(&screen, SNAPSHOT_HISTORY).to_bytes();
+            // Output after this point is queued behind the snapshot.
+            flag.store(false, Ordering::Release);
+            data
+        };
+        write_frame(out, &Frame::Snapshot { channel, data })?;
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn peer_uid(stream: &UnixStream) -> Option<u32> {
+    let mut credentials = libc::ucred {
+        pid: 0,
+        uid: u32::MAX,
+        gid: 0,
+    };
+    let mut length = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    // SAFETY: the buffer and its length describe a valid ucred structure.
+    let result = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&mut credentials as *mut libc::ucred).cast(),
+            &mut length,
+        )
+    };
+    (result == 0).then_some(credentials.uid)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn peer_uid(stream: &UnixStream) -> Option<u32> {
+    let mut uid = u32::MAX;
+    let mut gid = 0;
+    // SAFETY: both pointers are valid for writing.
+    let result = unsafe { libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) };
+    (result == 0).then_some(uid)
+}
+
+/// Reads the line the daemon sends first: version, lowest and highest
+/// protocol.
+pub fn read_greeting<R: BufRead>(reader: &mut R) -> anyhow::Result<(String, u32, u32)> {
+    let mut line = String::new();
+    Read::take(&mut *reader, 256).read_line(&mut line)?;
+    let words: Vec<&str> = line.split_ascii_whitespace().collect();
+    match words.as_slice() {
+        [version, min, max] => Ok((version.to_string(), min.parse()?, max.parse()?)),
+        _ => bail!("unexpected greeting from the agent"),
+    }
+}

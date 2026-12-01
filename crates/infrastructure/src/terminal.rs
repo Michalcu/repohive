@@ -22,6 +22,10 @@ pub const SCROLLBACK_LINES: usize = 10_000;
 pub trait TerminalListener: Send + Sync + 'static {
     /// New output was applied to the screen.
     fn output(&self, key: &str);
+    /// The output itself, called while the screen is still locked: whoever
+    /// takes a snapshot under the same lock gets exactly the output that
+    /// follows it.
+    fn data(&self, _key: &str, _data: &[u8]) {}
     /// The process ended.
     fn exited(&self, key: &str, exit_code: i32);
     /// The program asked to put text into the clipboard (OSC 52).
@@ -222,6 +226,7 @@ fn spawn_reader(
                     {
                         let mut screen = screen.lock().expect("screen poisoned");
                         parser.advance(&mut *screen, &buffer[..read]);
+                        listener.data(&key, &buffer[..read]);
                     }
                     *last_output.lock().expect("last output poisoned") = Instant::now();
                     listener.output(&key);

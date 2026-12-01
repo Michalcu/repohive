@@ -1,0 +1,130 @@
+//! Facts about the computer and its folders.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use anyhow::Context;
+use protocol::{DirEntry, DirListing, HostInfo};
+
+use crate::paths;
+
+/// The most entries a folder listing returns.
+const MAX_ENTRIES: usize = 5_000;
+
+pub fn hostname() -> String {
+    let mut buffer = [0u8; 256];
+    // SAFETY: the buffer is valid for its length; gethostname writes a
+    // terminated name into it or fails.
+    let result = unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) };
+    if result != 0 {
+        return String::new();
+    }
+    let end = buffer.iter().position(|&b| b == 0).unwrap_or(buffer.len());
+    String::from_utf8_lossy(&buffer[..end]).into_owned()
+}
+
+pub fn info() -> HostInfo {
+    HostInfo {
+        agent_version: env!("CARGO_PKG_VERSION").to_owned(),
+        hostname: hostname(),
+        home: paths::home()
+            .map(|home| home.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        os: std::env::consts::OS.to_owned(),
+        arch: std::env::consts::ARCH.to_owned(),
+        kills_user_processes: kills_user_processes(),
+    }
+}
+
+/// Whether systemd-logind ends the user's processes at logout: set in its
+/// configuration and lingering not enabled for the user.
+fn kills_user_processes() -> bool {
+    let mut files = vec![PathBuf::from("/etc/systemd/logind.conf")];
+    if let Ok(entries) = fs::read_dir("/etc/systemd/logind.conf.d") {
+        let mut extra: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+        extra.sort();
+        files.extend(extra);
+    }
+    let mut kills = false;
+    for file in files {
+        let Ok(text) = fs::read_to_string(file) else {
+            continue;
+        };
+        for line in text.lines() {
+            if let Some(value) = line.trim().strip_prefix("KillUserProcesses=") {
+                kills = matches!(value.trim(), "yes" | "true" | "1" | "on");
+            }
+        }
+    }
+    let user = std::env::var("USER").unwrap_or_default();
+    kills && !Path::new("/var/lib/systemd/linger").join(user).exists()
+}
+
+/// The subfolders of `path`; `~` stands for the home folder, an empty path
+/// for the home folder itself.
+pub fn list_dir(path: &str) -> anyhow::Result<DirListing> {
+    let home = paths::home().unwrap_or_else(|| PathBuf::from("/"));
+    let path = path.trim();
+    let requested = if path.is_empty() || path == "~" {
+        home
+    } else if let Some(rest) = path.strip_prefix("~/") {
+        home.join(rest)
+    } else {
+        PathBuf::from(path)
+    };
+    if !requested.is_absolute() {
+        anyhow::bail!("the path must be absolute");
+    }
+    let dir = fs::canonicalize(&requested)
+        .with_context(|| format!("{} does not exist", requested.display()))?;
+    let mut entries = Vec::new();
+    for entry in fs::read_dir(&dir).with_context(|| format!("could not read {}", dir.display()))? {
+        let Ok(entry) = entry else { continue };
+        // Symbolic links to folders count as folders, as in a file manager.
+        if !entry.path().is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        entries.push(DirEntry {
+            repository: entry.path().join(".git").exists(),
+            name,
+        });
+        if entries.len() >= MAX_ENTRIES {
+            break;
+        }
+    }
+    entries.sort_by(|a, b| {
+        (a.name.starts_with('.'), a.name.to_lowercase())
+            .cmp(&(b.name.starts_with('.'), b.name.to_lowercase()))
+    });
+    Ok(DirListing {
+        parent: dir
+            .parent()
+            .map(|parent| parent.to_string_lossy().into_owned()),
+        path: dir.to_string_lossy().into_owned(),
+        entries,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lists_folders_and_marks_repositories() {
+        let root = std::env::temp_dir().join(format!("rh-list-{}", std::process::id()));
+        fs::create_dir_all(root.join("b-repo/.git")).unwrap();
+        fs::create_dir_all(root.join("A")).unwrap();
+        fs::create_dir_all(root.join(".hidden")).unwrap();
+        fs::write(root.join("file.txt"), "x").unwrap();
+        let listing = list_dir(root.to_str().unwrap()).unwrap();
+        let names: Vec<_> = listing.entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["A", "b-repo", ".hidden"]);
+        assert!(listing.entries[1].repository && !listing.entries[0].repository);
+        let up = list_dir(&format!("{}/A/..", root.display())).unwrap();
+        assert_eq!(up.path, fs::canonicalize(&root).unwrap().to_string_lossy());
+        assert!(list_dir("relative/path").is_err());
+        assert!(list_dir(&format!("{}/missing", root.display())).is_err());
+        fs::remove_dir_all(&root).unwrap();
+    }
+}
