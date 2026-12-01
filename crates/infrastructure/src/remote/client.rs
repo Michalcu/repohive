@@ -281,7 +281,7 @@ fn read_loop(client: Weak<RemoteClient>, mut reader: impl Read, errors: Arc<Mute
                 if let Some(mirror) = mirror {
                     match ScreenSnapshot::from_bytes(&data) {
                         Ok(snapshot) => mirror.restore(snapshot),
-                        Err(error) => break Some(format!("bad snapshot: {error}")),
+                        Err(error) => break Some(error),
                     }
                 }
             }

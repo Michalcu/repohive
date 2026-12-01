@@ -16,7 +16,11 @@ use serde::{Deserialize, Serialize};
 use crate::terminal::GridSize;
 
 /// Lines of history a snapshot carries above the screen.
-pub const SNAPSHOT_HISTORY: usize = 2_000;
+pub const SNAPSHOT_HISTORY: usize = 1_000;
+
+/// The most a snapshot may take once unpacked; anything bigger is refused,
+/// so that a hostile agent cannot make the app allocate without limit.
+const MAX_UNPACKED: usize = 64 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
 pub struct ScreenSnapshot {
@@ -50,12 +54,17 @@ impl ScreenSnapshot {
         }
     }
 
+    /// The snapshot packed for the wire. Cells repeat their colors and
+    /// flags, so it compresses to a small fraction.
     pub fn to_bytes(&self) -> Vec<u8> {
-        postcard::to_stdvec(self).expect("snapshots serialize")
+        let raw = postcard::to_stdvec(self).expect("snapshots serialize");
+        miniz_oxide::deflate::compress_to_vec(&raw, 1)
     }
 
-    pub fn from_bytes(data: &[u8]) -> Result<Self, postcard::Error> {
-        postcard::from_bytes(data)
+    pub fn from_bytes(data: &[u8]) -> Result<Self, String> {
+        let raw = miniz_oxide::inflate::decompress_to_vec_with_limit(data, MAX_UNPACKED)
+            .map_err(|error| format!("bad snapshot: {error}"))?;
+        postcard::from_bytes(&raw).map_err(|error| format!("bad snapshot: {error}"))
     }
 
     /// Makes `term` show the snapshot; output that followed the snapshot can
@@ -228,6 +237,26 @@ mod tests {
         feed(&mut original, more);
         feed(&mut copy, more);
         assert_same(&original, &copy);
+    }
+
+    #[test]
+    fn snapshots_are_small() {
+        let mut original = term(200, 50);
+        for line in 0..3000 {
+            let text = format!(
+                "\x1b[38;2;200;180;{}m● line {line} typical output\x1b[0m and plain text\r\n",
+                line % 255
+            );
+            feed(&mut original, text.as_bytes());
+        }
+        let data = ScreenSnapshot::of(&original, SNAPSHOT_HISTORY).to_bytes();
+        eprintln!("snapshot of 1000 + 50 lines: {} bytes", data.len());
+        assert!(data.len() < 400_000, "{} bytes", data.len());
+        let mut copy = term(200, 50);
+        ScreenSnapshot::from_bytes(&data).unwrap().apply(&mut copy);
+        let visible = |t: &Term<VoidListener>| text(t).split_off(t.grid().history_size());
+        assert_eq!(visible(&original), visible(&copy));
+        assert_eq!(copy.grid().history_size(), SNAPSHOT_HISTORY);
     }
 
     #[test]

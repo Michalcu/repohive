@@ -2684,6 +2684,7 @@ dependencies = [
  "domain",
  "ed25519-dalek",
  "globset",
+ "miniz_oxide 0.8.9",
  "portable-pty",
  "postcard",
  "protocol",

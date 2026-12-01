@@ -15,7 +15,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, SyncSender, TryRecvError, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -34,8 +34,12 @@ use crate::workspaces::{Shared, WorkspaceEntry};
 use crate::{host, log};
 use infrastructure::claude::TranscriptIndex;
 
-/// Frames waiting for one client.
-const QUEUE_FRAMES: usize = 256;
+/// Frames waiting for one client; programs write in small pieces, so the
+/// bytes below are what really limits the queue.
+const QUEUE_FRAMES: usize = 8192;
+/// Terminal output waiting for one client before it counts as behind and
+/// gets a snapshot instead.
+const QUEUE_BYTES: usize = 2 * 1024 * 1024;
 /// The agent ends after this long without terminals and clients.
 const IDLE_EXIT: Duration = Duration::from_secs(30 * 60);
 
@@ -49,6 +53,8 @@ struct Subscriber {
     channel: u32,
     sender: SyncSender<Frame>,
     behind: Arc<AtomicBool>,
+    /// Output bytes queued for the client and not yet written.
+    queued: Arc<AtomicUsize>,
 }
 
 struct Attachment {
@@ -228,6 +234,7 @@ impl Daemon {
             .as_bytes(),
         )?;
         let (sender, receiver) = sync_channel::<Frame>(QUEUE_FRAMES);
+        let queued = Arc::new(AtomicUsize::new(0));
         self.clients
             .lock()
             .expect("clients poisoned")
@@ -235,10 +242,11 @@ impl Daemon {
         let attachments: Attachments = Arc::new(Mutex::new(HashMap::new()));
         {
             let attachments = attachments.clone();
+            let queued = queued.clone();
             std::thread::Builder::new()
                 .name("client-writer".into())
                 .spawn(move || {
-                    let _ = write_loop(writer, receiver, attachments);
+                    let _ = write_loop(writer, receiver, attachments, queued);
                 })?;
         }
 
@@ -268,7 +276,7 @@ impl Daemon {
                         .handle(
                             client,
                             request,
-                            &sender,
+                            (&sender, &queued),
                             &attachments,
                             &mut next_channel,
                             &mut pending,
@@ -311,7 +319,7 @@ impl Daemon {
         self: &Arc<Self>,
         client: u64,
         request: Request,
-        sender: &SyncSender<Frame>,
+        (sender, queued): (&SyncSender<Frame>, &Arc<AtomicUsize>),
         attachments: &Attachments,
         next_channel: &mut u32,
         pending: &mut Option<(u32, Attachment)>,
@@ -367,6 +375,7 @@ impl Daemon {
                         channel,
                         sender: sender.clone(),
                         behind: behind.clone(),
+                        queued: queued.clone(),
                     });
                 *pending = Some((
                     channel,
@@ -399,13 +408,27 @@ impl Daemon {
                 cols,
                 rows,
             } => {
-                let terminal = attachments
+                let (key, terminal) = attachments
                     .lock()
                     .expect("attachments poisoned")
                     .get(&channel)
-                    .map(|attachment| attachment.terminal.clone())
+                    .map(|attachment| (attachment.key.clone(), attachment.terminal.clone()))
                     .context("not attached")?;
+                let changed = terminal.size() != GridSize { cols, rows };
                 terminal.resize(GridSize { cols, rows });
+                // Every mirror of the terminal takes the new size from a
+                // fresh snapshot; output for the old size is not enough.
+                if changed
+                    && let Some(list) = self
+                        .subscribers
+                        .lock()
+                        .expect("subscribers poisoned")
+                        .get(&key)
+                {
+                    for subscriber in list {
+                        subscriber.behind.store(true, Ordering::Release);
+                    }
+                }
                 Response::Done
             }
             Request::Kill { key } => {
@@ -471,12 +494,19 @@ impl TerminalListener for Daemon {
             if subscriber.behind.load(Ordering::Acquire) {
                 return true;
             }
+            if subscriber.queued.load(Ordering::Acquire) + data.len() > QUEUE_BYTES {
+                subscriber.behind.store(true, Ordering::Release);
+                return true;
+            }
             let frame = Frame::Output {
                 channel: subscriber.channel,
                 data: data.to_vec(),
             };
             match subscriber.sender.try_send(frame) {
-                Ok(()) => true,
+                Ok(()) => {
+                    subscriber.queued.fetch_add(data.len(), Ordering::AcqRel);
+                    true
+                }
                 Err(TrySendError::Full(_)) => {
                     subscriber.behind.store(true, Ordering::Release);
                     true
@@ -522,6 +552,7 @@ fn write_loop(
     stream: UnixStream,
     receiver: std::sync::mpsc::Receiver<Frame>,
     attachments: Attachments,
+    queued: Arc<AtomicUsize>,
 ) -> io::Result<()> {
     let mut out = BufWriter::new(stream);
     let mut last_snapshots: HashMap<u32, Instant> = HashMap::new();
@@ -540,6 +571,9 @@ fn write_loop(
             }
         };
         write_frame(&mut out, &frame)?;
+        if let Frame::Output { data, .. } = &frame {
+            queued.fetch_sub(data.len(), Ordering::AcqRel);
+        }
     }
 }
 

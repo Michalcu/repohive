@@ -341,6 +341,27 @@ fn terminals_outlive_connections() {
     second.wait_for_line(channel, "away-42");
     second.wait_for_line(channel, "hello-42");
 
+    // Resizing reaches the mirror through a fresh snapshot.
+    let resize = Request::Resize {
+        channel,
+        cols: 72,
+        rows: 15,
+    };
+    assert_eq!(second.request(resize), Ok(Response::Done));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while second
+        .mirrors
+        .get(&channel)
+        .map(|m| (m.columns(), m.screen_lines()))
+        != Some((72, 15))
+    {
+        assert!(Instant::now() < deadline, "the mirror kept its size");
+        if let Ok(frame) = second.frames.recv_timeout(Duration::from_millis(200)) {
+            second.apply(frame);
+        }
+    }
+    second.wait_for_line(channel, "hello-42");
+
     // A client that stops reading falls behind and catches up through a
     // snapshot; the program is not held up meanwhile.
     second.paused.store(true, Ordering::Relaxed);
