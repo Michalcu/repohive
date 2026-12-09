@@ -2171,6 +2171,19 @@ impl Workspace {
         });
     }
 
+    /// Brings the window forward at Settings › Updates.
+    pub fn show_updates(&self) {
+        self.bring_forward();
+        if let Some(app) = self.app() {
+            self.window.set_page("settings".into());
+            settings_page::open_at(
+                &app,
+                &settings_page::Page::Workspace(self.id.clone()),
+                "updates",
+            );
+        }
+    }
+
     /// Brings the window forward with a session shown.
     pub fn reveal(&self, key: &str) {
         self.bring_forward();

@@ -57,6 +57,11 @@ export global SettingsState {
     callback open-licenses();
     callback stop-agent();
     callback close();
+    // Diagnostics: the report last saved, if any.
+    in property <string> report-path;
+    callback save-report();
+    callback open-logs();
+    callback show-report();
     // A key the page does not use: maybe one of the app's shortcuts.
     callback shortcut(text: string, control: bool, alt: bool, shift: bool, meta: bool) -> bool;
 }
@@ -321,6 +326,20 @@ export component SettingsPage inherits Rectangle {
                             color: parent.current ? Theme.text : Theme.text-muted;
                             vertical-alignment: center;
                             height: parent.height;
+                        }
+                        if id == "updates" && SettingsState.update-available: Rectangle {
+                            x: parent.width - self.width - Theme.base * 0.7;
+                            y: (parent.height - self.height) / 2;
+                            width: Theme.base * 1.05;
+                            height: self.width;
+                            border-radius: self.width / 2;
+                            background: Theme.warning;
+                            Text {
+                                text: "↑";
+                                color: #1b1c1f;
+                                font-size: Theme.base * 0.7;
+                                font-weight: 700;
+                            }
                         }
                         nav-touch := TouchArea {
                             clicked => {
@@ -700,6 +719,42 @@ export component SettingsPage inherits Rectangle {
                             ToolButton {
                                 text: @tr("Third-party licenses");
                                 clicked => { SettingsState.open-licenses(); }
+                            }
+                        }
+                        Text {
+                            text: @tr("Diagnostics");
+                            color: Theme.text;
+                            font-weight: 600;
+                        }
+                        Muted {
+                            text: @tr("When something does not work, save a report and attach it to an issue. It holds the version, the system, the settings (including the folders of your workspaces), crash reports and the recent log. Nothing is sent anywhere.");
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            spacing: Theme.base * 0.5;
+                            Button {
+                                text: @tr("Save diagnostic report");
+                                clicked => { SettingsState.save-report(); }
+                            }
+                            Button {
+                                text: @tr("Open log folder");
+                                clicked => { SettingsState.open-logs(); }
+                            }
+                        }
+                        if SettingsState.report-path != "": HorizontalLayout {
+                            spacing: Theme.base * 0.5;
+                            Text {
+                                text: @tr("Saved: {}", SettingsState.report-path);
+                                color: Theme.text-muted;
+                                font-size: Theme.font-size-small;
+                                wrap: word-wrap;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                            ToolButton {
+                                text: @tr("Open");
+                                clicked => { SettingsState.show-report(); }
                             }
                         }
                     }

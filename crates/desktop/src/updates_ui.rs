@@ -29,6 +29,8 @@ pub struct UpdateState {
     status: RefCell<(String, String)>,
     /// The server address the automatic check uses.
     server: Arc<Mutex<String>>,
+    /// The version the user was last notified about.
+    notified: RefCell<String>,
 }
 
 /// The configured update address; empty when checks are off.
@@ -80,7 +82,44 @@ fn set_status(app: &App, code: &str, detail: &str) {
             &home.global::<SettingsState>(),
             &home.global::<Texts>(),
         );
+        home.set_update_available(app.updates.available.borrow().is_some());
     }
+}
+
+/// Whether a newer version is known.
+pub fn is_available(app: &App) -> bool {
+    app.updates.available.borrow().is_some()
+}
+
+/// The update status code and detail, for diagnostics.
+pub fn status(app: &App) -> (String, String) {
+    app.updates.status.borrow().clone()
+}
+
+/// A desktop notification, once per version, that an update is ready.
+fn notify_available(app: &App, version: &str) {
+    if !app.config.borrow().notifications || *app.updates.notified.borrow() == version {
+        return;
+    }
+    *app.updates.notified.borrow_mut() = version.to_owned();
+    let texts = |texts: Texts<'_>| {
+        (
+            texts.invoke_update_notification_title(),
+            texts.invoke_update_notification(version.into()),
+        )
+    };
+    let text = match app.workspaces.borrow().values().next() {
+        Some(workspace) => Some(texts(workspace.window().global::<Texts>())),
+        None => app
+            .home
+            .borrow()
+            .as_ref()
+            .map(|home| texts(home.global::<Texts>())),
+    };
+    let Some((title, body)) = text else { return };
+    crate::attention::notify(title.into(), body.into(), || {
+        post(|app| app.show_updates());
+    });
 }
 
 /// The update state on a settings page.
@@ -123,6 +162,9 @@ fn apply_check(app: &App, result: Result<Manifest, UpdateError>, manual: bool) {
             );
             if !busy {
                 set_status(app, code, &version);
+            }
+            if code == "available" {
+                notify_available(app, &version);
             }
         }
         Ok(_) => {

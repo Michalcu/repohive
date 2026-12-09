@@ -188,6 +188,9 @@ system, checks its SHA-256 and installs it (`pkexec apt-get install` on Debian/U
 `pkexec pacman -U` on Arch, the NSIS installer on Windows). Settings › Updates can switch to
 an own update server instead (nginx in Docker, `packaging/update-server`, port 8099, for
 example reachable only through a VPN) or turn updates off.
+When a new version is found, Settings in the top bar (and on the start screen) shows a ↑
+badge, and a desktop notification (once per version, unless notifications are off) leads to
+Settings › Updates.
 
 One-time setup of the signing key (the private key stays in `~/.config/repohive-release/`,
 back it up):
@@ -206,6 +209,15 @@ The script sets the version, runs the checks, commits, tags and pushes. GitHub A
 the packages and creates the release; the script waits for it, signs `latest.json` for those
 packages and attaches it to the release, and publishes the same packages on the own update
 server. `--no-server` skips the server, `--local` builds everything locally for the server only.
+
+## Troubleshooting
+
+RepoHive logs to `<config>/logs/repohive.log` (moved to `repohive.old.log` above 2 MB); a crash
+writes `crash-<time>.txt` with a backtrace next to it. Settings › About › Save diagnostic report
+writes `diagnostics-<time>.txt` with the version, the system, the settings, the open
+workspaces, the newest crash and the end of the log, for attaching to an issue; check it
+before sharing, as it holds folder paths. `REPOHIVE_LOG=debug` logs more, to the terminal and
+the file.
 
 ## Known limitations
 

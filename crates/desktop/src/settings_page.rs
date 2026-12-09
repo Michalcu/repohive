@@ -254,11 +254,17 @@ fn group_id(group: Group) -> &'static str {
 /// Shows the page: everything from the configuration, without a search or
 /// a key being recorded.
 pub fn open(app: &Rc<App>, page: &Page) {
+    open_at(app, page, "general");
+}
+
+/// Shows the page at a section.
+pub fn open_at(app: &Rc<App>, page: &Page, section: &str) {
     with_state(app, page, |state, _| {
         state.set_search(SharedString::new());
         state.set_capture_id(SharedString::new());
         state.set_capture_error(SharedString::new());
-        state.set_section(SharedString::from("general"));
+        state.set_report_path(SharedString::new());
+        state.set_section(SharedString::from(section));
     });
     fill(app, page, true);
 }
@@ -658,6 +664,24 @@ pub fn wire(state: &SettingsState<'_>, app: Weak<App>, page: Page, hooks: Hooks)
     on!(on_install_update, |app, page| crate::updates_ui::install(
         &app
     ));
+    on!(on_save_report, |app, page| {
+        let shown = match crate::diagnostics::save_report(&app) {
+            Ok(path) => path.display().to_string(),
+            Err(error) => format!("{error}"),
+        };
+        with_state(&app, &page, |state, _| state.set_report_path(shown.into()));
+    });
+    on!(on_open_logs, |app, page| {
+        let dir = crate::diagnostics::log_dir(&app.paths);
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = open::that_detached(dir);
+    });
+    on!(on_show_report, |app, page| {
+        let path = with_state(&app, &page, |state, _| state.get_report_path().to_string());
+        if let Some(path) = path.filter(|path| std::path::Path::new(path).is_file()) {
+            let _ = open::that_detached(path);
+        }
+    });
     state.on_open_source(|| {
         let _ = open::that_detached(util::SOURCE_URL);
     });

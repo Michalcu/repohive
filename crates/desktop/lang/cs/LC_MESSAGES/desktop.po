@@ -825,3 +825,27 @@ msgstr "{} nemůže být zkratka: potřebuje Ctrl, Alt nebo Super, aby psaní fu
 
 msgid "← Back"
 msgstr "← Zpět"
+
+msgid "An update is available"
+msgstr "Je dostupná aktualizace"
+
+msgid "Diagnostics"
+msgstr "Diagnostika"
+
+msgid "When something does not work, save a report and attach it to an issue. It holds the version, the system, the settings (including the folders of your workspaces), crash reports and the recent log. Nothing is sent anywhere."
+msgstr "Když něco nefunguje, uložte report a přiložte ho k hlášení problému. Obsahuje verzi, systém, nastavení (včetně složek vašich workspaces), záznamy o pádech a poslední log. Nic se nikam neodesílá."
+
+msgid "Save diagnostic report"
+msgstr "Uložit diagnostický report"
+
+msgid "Open log folder"
+msgstr "Otevřít složku s logy"
+
+msgid "Saved: {}"
+msgstr "Uloženo: {}"
+
+msgid "RepoHive update available"
+msgstr "Je dostupná aktualizace RepoHive"
+
+msgid "Version {} is ready to install in Settings › Updates."
+msgstr "Verzi {} lze nainstalovat v Nastavení › Aktualizace."

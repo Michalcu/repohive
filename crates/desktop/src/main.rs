@@ -4,6 +4,7 @@
 mod app;
 mod askpass;
 mod attention;
+mod diagnostics;
 mod host;
 mod keymap;
 mod overview;
@@ -20,7 +21,6 @@ use std::path::PathBuf;
 use anyhow::Context;
 use infrastructure::paths::AppPaths;
 use infrastructure::store;
-use tracing_subscriber::EnvFilter;
 
 slint::include_modules!();
 
@@ -66,15 +66,10 @@ fn main() -> anyhow::Result<()> {
         return updater::run(package.into());
     }
 
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_env("REPOHIVE_LOG").unwrap_or_else(|_| EnvFilter::new("warn")),
-        )
-        .with_writer(std::io::stderr)
-        .init();
-
+    let paths = AppPaths::standard();
+    diagnostics::init(paths.as_ref());
     terminal::font::preload();
-    let paths = AppPaths::standard().context("the configuration folder of the user is unknown")?;
+    let paths = paths.context("the configuration folder of the user is unknown")?;
     let (config, warning) = store::load_config(&paths.config_file());
     let warning = warning.map(|detail| {
         format!("The configuration could not be read and defaults are used: {detail}")

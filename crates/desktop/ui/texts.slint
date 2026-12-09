@@ -292,6 +292,14 @@ export global Texts {
         return "";
     }
 
+    public pure function update-notification-title() -> string {
+        return @tr("RepoHive update available");
+    }
+
+    public pure function update-notification(version: string) -> string {
+        return @tr("Version {} is ready to install in Settings › Updates.", version);
+    }
+
     public pure function update-status(code: string, detail: string) -> string {
         if code == "checking" {
             return @tr("Checking…");

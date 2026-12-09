@@ -512,6 +512,8 @@ export component WorkspaceWindow inherits Window {
                     text: @tr("Settings");
                     active: root.page == "settings";
                     badge: root.update-available ? 1 : 0;
+                    badge-label: "↑";
+                    tooltip: root.update-available ? @tr("An update is available") : "";
                     clicked => { root.show-page(root.page == "settings" ? "sessions" : "settings"); }
                 }
                 ToolButton {

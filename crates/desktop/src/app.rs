@@ -481,6 +481,7 @@ impl App {
         let home = self.home.borrow();
         let Some(home) = home.as_ref() else { return };
         home.set_font_base(self.font_base());
+        home.set_update_available(crate::updates_ui::is_available(self));
         let config = self.config();
         let mut known = config.workspaces.clone();
         known.sort_by_key(|known| std::cmp::Reverse(known.last_opened_ms));
@@ -569,6 +570,22 @@ impl App {
         self.refresh_home();
         crate::updates_ui::settings_changed(self);
         crate::settings_page::refresh_all(self, origin);
+    }
+
+    /// Settings › Updates in a workspace window, or on the start screen
+    /// when no workspace is open.
+    pub fn show_updates(self: &Rc<Self>) {
+        let workspace = self.workspaces.borrow().values().next().cloned();
+        match workspace {
+            Some(workspace) => workspace.show_updates(),
+            None => {
+                self.show_home();
+                if let Some(home) = self.home.borrow().as_ref() {
+                    home.set_settings_visible(true);
+                }
+                crate::settings_page::open_at(self, &crate::settings_page::Page::Home, "updates");
+            }
+        }
     }
 
     /// Gives a workspace one of the colors of `COLORS`.

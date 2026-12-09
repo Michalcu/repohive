@@ -31,6 +31,7 @@ export component HomeWindow inherits Window {
     callback forget-workspace(id: string);
     callback set-color(id: string, index: int);
     in-out property <bool> settings-visible;
+    in property <bool> update-available;
     callback open-settings();
 
     title: "RepoHive";
@@ -65,9 +66,28 @@ export component HomeWindow inherits Window {
                     text: @tr("Claude Code sessions over workspaces with many repositories. Each workspace opens in its own window.");
                 }
             }
-            Button {
-                text: @tr("Settings");
-                clicked => { root.open-settings(); }
+            Rectangle {
+                width: settings-button.preferred-width;
+                settings-button := Button {
+                    width: parent.width;
+                    height: parent.height;
+                    text: @tr("Settings");
+                    clicked => { root.open-settings(); }
+                }
+                if root.update-available: Rectangle {
+                    x: parent.width - self.width + 3px;
+                    y: -3px;
+                    width: Theme.base * 1.05;
+                    height: self.width;
+                    border-radius: self.width / 2;
+                    background: Theme.warning;
+                    Text {
+                        text: "↑";
+                        color: #1b1c1f;
+                        font-size: Theme.base * 0.7;
+                        font-weight: 700;
+                    }
+                }
             }
             Button {
                 text: @tr("Connect to server…");

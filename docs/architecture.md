@@ -141,6 +141,9 @@ modification time; the time its folder changed stands in for it.
 <config>/config.json                         settings and known workspaces
 <config>/workspaces/<id>/sessions.json       session tree and names of hidden sessions
 <config>/workspaces/<id>/settings/<key>.json Claude Code settings of one session
+<config>/logs/repohive.log                   log (info and above), repohive.old.log before it
+<config>/logs/crash-<time>.txt               a crash with its backtrace (panic hook)
+<config>/logs/diagnostics-<time>.txt         reports saved in Settings › About
 ```
 
 `<config>` is `~/.config/repohive` (`%APPDATA%\repohive`), or `REPOHIVE_CONFIG_DIR`. Files are

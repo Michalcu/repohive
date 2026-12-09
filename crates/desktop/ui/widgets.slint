@@ -95,6 +95,8 @@ export component ToolButton inherits Rectangle {
     in property <bool> active;
     in property <bool> enabled: true;
     in property <int> badge: 0;
+    // Shown in the badge instead of the number, e.g. "↑" for an update.
+    in property <string> badge-label;
     callback clicked;
     min-width: label.preferred-width + Theme.base * 1.4;
     height: Theme.base * 2;
@@ -122,7 +124,7 @@ export component ToolButton inherits Rectangle {
         border-radius: self.height / 2;
         background: Theme.warning;
         badge-text := Text {
-            text: root.badge;
+            text: root.badge-label != "" ? root.badge-label : root.badge;
             color: #1b1c1f;
             font-size: Theme.base * 0.7;
             font-weight: 700;
