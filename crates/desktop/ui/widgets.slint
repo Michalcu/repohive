@@ -278,3 +278,40 @@ export component WorkspaceBadge inherits Rectangle {
         font-size: Theme.base * 0.8;
     }
 }
+
+// One key of a shortcut, drawn as a key cap.
+export component KeyCap inherits Rectangle {
+    in property <string> text;
+    height: Theme.base * 1.45;
+    width: max(self.height, cap-text.preferred-width + Theme.base * 0.7);
+    border-radius: Theme.radius;
+    background: Theme.surface-hover;
+    border-width: 1px;
+    border-color: Theme.border;
+    // A darker lower edge, as on a key.
+    Rectangle {
+        y: parent.height - 2px;
+        height: 2px;
+        x: 1px;
+        width: parent.width - 2px;
+        border-radius: 1px;
+        background: Theme.background.with-alpha(0.7);
+    }
+    cap-text := Text {
+        y: (parent.height - self.height) / 2 - 1px;
+        text: root.text;
+        color: Theme.text;
+        font-size: Theme.font-size-small;
+        horizontal-alignment: center;
+    }
+}
+
+// Keys of a shortcut as caps, e.g. Ctrl Shift K.
+export component KeyCaps inherits HorizontalLayout {
+    in property <[string]> caps;
+    spacing: 3px;
+    for cap in root.caps: KeyCap {
+        y: (parent.height - self.height) / 2;
+        text: cap;
+    }
+}

@@ -442,9 +442,6 @@ msgstr "Skrýt panel"
 msgid "Changes panel"
 msgstr "Panel změn"
 
-msgid "Create a session with + New. Each session is a terminal running Claude Code in the workspace folder."
-msgstr "Založte session tlačítkem + Nová. Každá session je terminál, ve kterém běží Claude Code ve složce workspace."
-
 msgid "Select a session in the tree. It starts (or resumes) when selected."
 msgstr "Vyberte session ve stromu. Spustí se (nebo obnoví), až ji vyberete."
 
@@ -849,3 +846,66 @@ msgstr "Je dostupná aktualizace RepoHive"
 
 msgid "Version {} is ready to install in Settings › Updates."
 msgstr "Verzi {} lze nainstalovat v Nastavení › Aktualizace."
+
+msgid "+ Add"
+msgstr "+ Přidat"
+
+msgid "+ New session"
+msgstr "+ Nová session"
+
+msgid "Add a key"
+msgstr "Přidat klávesu"
+
+msgid "Change the key"
+msgstr "Změnit klávesu"
+
+msgid "Conversations of this workspace that are not in the tree"
+msgstr "Konverzace tohoto workspace, které nejsou ve stromu"
+
+msgid "Each session is a terminal running Claude Code in the workspace folder. It starts when you select it."
+msgstr "Každá session je terminál s Claude Code ve složce workspace. Spustí se, až ji vyberete."
+
+msgid "No session selected"
+msgstr "Není vybraná žádná session"
+
+msgid "No session yet"
+msgstr "Zatím tu není žádná session"
+
+msgid "Shell terminal"
+msgstr "Terminál se shellem"
+
+msgid "The list of workspaces"
+msgstr "Seznam workspaces"
+
+msgid "opened just now"
+msgstr "otevřeno právě teď"
+
+msgid "opened yesterday"
+msgstr "otevřeno včera"
+
+msgid "opened {}"
+msgstr "otevřeno {}"
+
+msgid "opened {} days ago"
+msgstr "otevřeno před {} dny"
+
+msgid "opened {} h ago"
+msgstr "otevřeno před {} h"
+
+msgid "opened {} min ago"
+msgstr "otevřeno před {} min"
+
+msgid "{n} repository with changes"
+msgid_plural "{n} repositories with changes"
+msgstr[0] "{n} repozitář se změnami"
+msgstr[1] "{n} repozitáře se změnami"
+msgstr[2] "{n} repozitářů se změnami"
+
+msgid "Estimated cost of the session"
+msgstr "Odhadovaná útrata session"
+
+msgid "Accent color"
+msgstr "Barva zvýraznění"
+
+msgid "Highlights, selections and the active tab. Buttons and switches always follow the system."
+msgstr "Zvýraznění, výběr a aktivní záložka. Tlačítka a přepínače se vždy řídí systémem."

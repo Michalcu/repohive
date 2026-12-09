@@ -24,7 +24,10 @@ pub enum Page {
 
 /// The items of the page by section, for the search.
 const ITEMS: &[(&str, &[&str])] = &[
-    ("general", &["language", "font-size", "notifications"]),
+    (
+        "general",
+        &["language", "accent", "font-size", "notifications"],
+    ),
     ("claude", &["command", "extra-args"]),
     (
         "terminal",
@@ -99,6 +102,7 @@ fn strings(items: &[String]) -> ModelRc<SharedString> {
 fn flags(of: impl Fn(&str) -> bool) -> SettingsFlags {
     SettingsFlags {
         language: of("language"),
+        accent: of("accent"),
         font_size: of("font-size"),
         notifications: of("notifications"),
         command: of("command"),
@@ -175,6 +179,7 @@ fn modified(config: &Config, item: &str) -> bool {
     let default = Config::default();
     match item {
         "language" => config.language != default.language,
+        "accent" => config.accent != default.accent,
         "font-size" => config.font_size != default.font_size,
         "notifications" => config.notifications != default.notifications,
         "command" => config.command.trim() != default.command,
@@ -197,6 +202,7 @@ fn reset(config: &mut Config, item: &str) {
     let default = Config::default();
     match item {
         "language" => config.language = default.language,
+        "accent" => config.accent = default.accent,
         "font-size" => config.font_size = default.font_size,
         "notifications" => config.notifications = default.notifications,
         "command" => config.command = default.command,
@@ -308,6 +314,19 @@ fn fill(app: &Rc<App>, page: &Page, data: bool) {
         show_search(&state, &texts, &keymap);
         state.set_version(util::CURRENT_VERSION.into());
         crate::updates_ui::show_settings(app, &state, &texts);
+        state.set_accents(ModelRc::new(VecModel::from(
+            util::ACCENTS
+                .iter()
+                .map(|color| util::parse_color(color))
+                .collect::<Vec<_>>(),
+        )));
+        state.set_accent_index(
+            util::ACCENTS
+                .iter()
+                .position(|color| color.eq_ignore_ascii_case(&config.accent))
+                .map(|index| index as i32)
+                .unwrap_or(-1),
+        );
         state.set_colors(ModelRc::new(VecModel::from(
             COLORS
                 .iter()
@@ -370,6 +389,11 @@ fn show_search(state: &SettingsState<'_>, texts: &Texts<'_>, keymap: &Keymap) {
                     id: info.id.into(),
                     group: SharedString::new(),
                     keys: strings(keys),
+                    caps: ModelRc::new(VecModel::from(
+                        keys.iter()
+                            .map(|key| strings(&keymap::caps(key)))
+                            .collect::<Vec<_>>(),
+                    )),
                     is_default: keymap::is_default(info.action, keys),
                     warning: keys.iter().any(|key| keymap::used_by_terminals(key)),
                 }
@@ -380,6 +404,7 @@ fn show_search(state: &SettingsState<'_>, texts: &Texts<'_>, keymap: &Keymap) {
                 id: SharedString::new(),
                 group: group_id(group).into(),
                 keys: ModelRc::default(),
+                caps: ModelRc::default(),
                 is_default: true,
                 warning: false,
             });
@@ -643,6 +668,14 @@ pub fn wire(state: &SettingsState<'_>, app: Weak<App>, page: Page, hooks: Hooks)
             }
             save_now(&app, None);
         }
+    });
+    on!(on_set_accent, |app, page, index| {
+        app.config.borrow_mut().accent = usize::try_from(index)
+            .ok()
+            .and_then(|index| util::ACCENTS.get(index))
+            .map(|color| (*color).to_owned())
+            .unwrap_or_default();
+        save_now(&app, None);
     });
     on!(on_reset_shortcuts, |app, page| {
         with_state(&app, &page, |state, _| {

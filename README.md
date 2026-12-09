@@ -39,7 +39,8 @@ repositories at once. It works just as well with a single repository or a folder
 - **Settings as a page** of the window (Ctrl+, or the Settings button, also on the start
   screen): sections with a search, every change saved at once and a Default button next to
   everything that differs from it. Every shortcut below marked as configurable can get other
-  keys (up to two per action) or none.
+  keys (up to two per action) or none. The accent color follows the system unless you pick
+  another one.
 - **Windows remember their size** per workspace. Closing a window while local sessions still
   work asks first.
 - **Hidden sessions.** Conversations of the workspace that are not in the tree, including

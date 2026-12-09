@@ -1,3 +1,5 @@
+import { Palette } from "std-widgets.slint";
+
 // Colors and sizes shared by all windows. Sizes derive from `base`, the text
 // size chosen in the settings; windows also use it as default-font-size.
 export global Theme {
@@ -5,12 +7,15 @@ export global Theme {
     out property <color> surface: #232428;
     out property <color> surface-alt: #1f2023;
     out property <color> surface-hover: #2d2f34;
-    out property <color> selection: #2c3a55;
+    // The accent chosen in the settings; transparent follows the system
+    // accent, as the standard widgets do.
+    in-out property <color> chosen-accent: transparent;
+    out property <color> accent: chosen-accent.alpha > 0 ? chosen-accent : Palette.accent-background;
+    out property <color> accent-muted: accent.mix(background, 0.28);
+    out property <color> selection: accent.mix(surface, 0.22);
     out property <color> border: #34363c;
     out property <color> text: #e8e9ec;
     out property <color> text-muted: #9a9ca3;
-    out property <color> accent: #4c8dff;
-    out property <color> accent-muted: #26385a;
     out property <color> success: #3fb86b;
     out property <color> warning: #e0a63a;
     out property <color> danger: #e5534b;

@@ -189,6 +189,7 @@ export global Texts {
     public pure function setting-label(id: string) -> string {
         if id == "language" { return @tr("Language"); }
         if id == "font-size" { return @tr("Text size of the app"); }
+        if id == "accent" { return @tr("Accent color"); }
         if id == "notifications" { return @tr("Notifications"); }
         if id == "command" { return @tr("Session command"); }
         if id == "extra-args" { return @tr("Extra arguments"); }
@@ -211,6 +212,7 @@ export global Texts {
 
     public pure function setting-hint(id: string) -> string {
         if id == "notifications" { return @tr("The number of waiting sessions also shows on the app icon, where the desktop supports it."); }
+        if id == "accent" { return @tr("Highlights, selections and the active tab. Buttons and switches always follow the system."); }
         if id == "command" { return @tr("Runs in a login shell, so it may be a wrapper with its own arguments. Applies to sessions started later."); }
         if id == "extra-args" { return @tr("For example --model opus or --permission-mode acceptEdits."); }
         if id == "terminal-font" { return @tr("Monospace fonts installed on the system."); }
@@ -244,6 +246,16 @@ export global Texts {
         return id;
     }
 
+    // Short names of actions, for hints next to their keys.
+    public pure function hint-label(id: string) -> string {
+        if id == "new-session" { return @tr("New session"); }
+        if id == "shell" { return @tr("Shell terminal"); }
+        if id == "switcher" { return @tr("Quick switcher"); }
+        if id == "git" { return @tr("Git overview"); }
+        if id == "settings" { return @tr("Settings"); }
+        return id;
+    }
+
     public pure function shortcut-group(group: string) -> string {
         if group == "window" { return @tr("Window"); }
         return @tr("Terminal");
@@ -251,6 +263,29 @@ export global Texts {
 
     // How long a session has been in its status, short: "now", "4 min",
     // "2 h", "3 d".
+    // When a workspace was last opened, relative while recent.
+    public pure function opened(minutes: int, date: string) -> string {
+        if minutes < 0 {
+            return "";
+        }
+        if minutes < 1 {
+            return @tr("opened just now");
+        }
+        if minutes < 60 {
+            return @tr("opened {} min ago", minutes);
+        }
+        if minutes < 24 * 60 {
+            return @tr("opened {} h ago", floor(minutes / 60));
+        }
+        if minutes < 2 * 24 * 60 {
+            return @tr("opened yesterday");
+        }
+        if minutes < 30 * 24 * 60 {
+            return @tr("opened {} days ago", floor(minutes / (24 * 60)));
+        }
+        return @tr("opened {}", date);
+    }
+
     public pure function age(minutes: int) -> string {
         if minutes < 1 {
             return @tr("now");

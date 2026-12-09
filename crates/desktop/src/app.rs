@@ -482,10 +482,14 @@ impl App {
         let Some(home) = home.as_ref() else { return };
         home.set_font_base(self.font_base());
         home.set_update_available(crate::updates_ui::is_available(self));
+        home.global::<crate::Theme>()
+            .set_chosen_accent(util::accent_color(&self.config.borrow().accent));
         let config = self.config();
         let mut known = config.workspaces.clone();
         known.sort_by_key(|known| std::cmp::Reverse(known.last_opened_ms));
         let workspaces = self.workspaces.borrow();
+        let now_ms = domain::tracker::millis(std::time::SystemTime::now());
+        home.set_version(util::CURRENT_VERSION.into());
         let cards: Vec<WorkspaceCard> = known
             .iter()
             .map(|known| {
@@ -497,9 +501,22 @@ impl App {
                     path: known.path.clone().into(),
                     tint: util::parse_color(color_of(&known.path, known.color.as_deref())),
                     initials: initials(&name).into(),
-                    last_opened: util::format_time_ms(known.last_opened_ms).into(),
+                    last_opened: util::format_time_ms(known.last_opened_ms)
+                        .split(' ')
+                        .next()
+                        .unwrap_or_default()
+                        .into(),
+                    opened_minutes: if known.last_opened_ms > 0 {
+                        ((now_ms - known.last_opened_ms).max(0) / 60_000) as i32
+                    } else {
+                        -1
+                    },
                     ..Default::default()
                 };
+                if let Some((host, path)) = crate::remote::parse_remote_uri(&known.path) {
+                    card.host = host.into();
+                    card.remote_path = path.into();
+                }
                 if let Some(workspace) = workspaces.get(&id) {
                     card.open = true;
                     for status in workspace.statuses() {

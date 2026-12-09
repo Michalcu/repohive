@@ -428,12 +428,42 @@ impl Workspace {
             .borrow()
             .keys(keymap::Action::Shell)
             .first()
-            .cloned()
+            .map(|key| keymap::pretty(key))
             .unwrap_or_default();
         self.window.set_shell_shortcut(shell_key.into());
+        let hints: Vec<crate::ShortcutHint> = {
+            use keymap::Action;
+            let keymap = app.keymap.borrow();
+            [
+                Action::NewSession,
+                Action::Switcher,
+                Action::Git,
+                Action::Shell,
+                Action::Settings,
+            ]
+            .into_iter()
+            .filter_map(|action| {
+                let key = keymap.keys(action).first()?;
+                Some(crate::ShortcutHint {
+                    id: keymap::info(action).id.into(),
+                    caps: ModelRc::new(VecModel::from(
+                        keymap::caps(key)
+                            .into_iter()
+                            .map(SharedString::from)
+                            .collect::<Vec<_>>(),
+                    )),
+                })
+            })
+            .collect()
+        };
+        self.window
+            .set_hint_keys(ModelRc::new(VecModel::from(hints)));
         self.window
             .global::<crate::Theme>()
             .set_mono_font(util::mono_font().into());
+        self.window
+            .global::<crate::Theme>()
+            .set_chosen_accent(util::accent_color(&config.accent));
         self.window.set_side_width(config.side_panel_width);
         self.window.set_shell_height(config.shell_panel_height);
         let label = match self.host.remote() {

@@ -19,6 +19,12 @@ export struct SwitchItem {
     minutes: int,
 }
 
+// A shortcut shown as a hint: action id and the caps of its first key.
+export struct ShortcutHint {
+    id: string,
+    caps: [string],
+}
+
 export struct SessionHeader {
     key: string,
     name: string,
@@ -137,6 +143,7 @@ export struct SettingsData {
 // or which match the search.
 export struct SettingsFlags {
     language: bool,
+    accent: bool,
     font-size: bool,
     notifications: bool,
     command: bool,
@@ -162,6 +169,8 @@ export struct ShortcutRow {
     id: string,
     group: string,
     keys: [string],
+    // Each key split for key caps: ["Ctrl", "Shift", "↑"].
+    caps: [[string]],
     is-default: bool,
     // A key is one that programs in terminals use too.
     warning: bool,
@@ -176,6 +185,11 @@ export struct WorkspaceCard {
     open: bool,
     missing: bool,
     last-opened: string,
+    // Minutes since it was last opened; -1 when never.
+    opened-minutes: int,
+    // The server of a remote workspace, and its folder there.
+    host: string,
+    remote-path: string,
     session-count: int,
     working: int,
     waiting: int,

@@ -333,6 +333,40 @@ fn split(chord: &str) -> (Modifiers, &str) {
     }
 }
 
+/// The keys of a chord as shown on key caps: `["Ctrl", "Shift", "↑"]`.
+pub fn caps(chord: &str) -> Vec<String> {
+    let (modifiers, key) = split(chord);
+    let mut caps: Vec<String> = [
+        (modifiers.control, "Ctrl"),
+        (modifiers.alt, "Alt"),
+        (modifiers.shift, "Shift"),
+        (modifiers.meta, "Super"),
+    ]
+    .iter()
+    .filter(|(on, _)| *on)
+    .map(|(_, name)| (*name).to_owned())
+    .collect();
+    let key = match key {
+        "Up" => "↑",
+        "Down" => "↓",
+        "Left" => "←",
+        "Right" => "→",
+        "PageUp" => "PgUp",
+        "PageDown" => "PgDn",
+        "Escape" => "Esc",
+        "Delete" => "Del",
+        "Backspace" => "⌫",
+        other => other,
+    };
+    caps.push(key.to_owned());
+    caps
+}
+
+/// A chord as text for hints, e.g. "Ctrl+Shift+↑".
+pub fn pretty(chord: &str) -> String {
+    caps(chord).join("+")
+}
+
 fn is_function_key(key: &str) -> bool {
     key.strip_prefix('F')
         .and_then(|number| number.parse::<u8>().ok())
@@ -520,6 +554,13 @@ mod tests {
                 assert!(allowed(key), "{key}");
             }
         }
+    }
+
+    #[test]
+    fn caps_for_display() {
+        assert_eq!(caps("Ctrl+Shift+Up"), ["Ctrl", "Shift", "↑"]);
+        assert_eq!(caps("Ctrl++"), ["Ctrl", "+"]);
+        assert_eq!(pretty("Shift+PageDown"), "Shift+PgDn");
     }
 
     #[test]

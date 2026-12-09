@@ -107,6 +107,20 @@ pub fn mono_font() -> &'static str {
     }
 }
 
+/// Accent colors offered in the settings, besides the system accent.
+pub const ACCENTS: &[&str] = &[
+    "#4c8dff", "#39c5e0", "#3fb86b", "#a371f7", "#f06fae", "#f0883e",
+];
+
+/// The accent for `Theme.chosen-accent`: transparent follows the system.
+pub fn accent_color(accent: &str) -> Color {
+    if accent.trim().is_empty() {
+        Color::from_argb_u8(0, 0, 0, 0)
+    } else {
+        parse_color(accent.trim())
+    }
+}
+
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub const SOURCE_URL: &str = "https://github.com/Michalcu/repohive";

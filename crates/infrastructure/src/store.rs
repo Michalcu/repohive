@@ -69,6 +69,8 @@ pub struct Config {
     pub shell_panel_height: f32,
     /// A desktop notification when a session finishes or waits for the user.
     pub notifications: bool,
+    /// Accent color as `#rrggbb`; empty follows the system.
+    pub accent: String,
     /// `None` in configurations from before the choice existed; filled in
     /// when the configuration is loaded.
     #[serde(default)]
@@ -103,6 +105,7 @@ impl Default for Config {
             side_panel_width: 360.0,
             shell_panel_height: 240.0,
             notifications: true,
+            accent: String::new(),
             update_source: Some(UpdateSource::Github),
             update_server: String::new(),
             workspaces: Vec::new(),

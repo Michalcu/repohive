@@ -1,11 +1,11 @@
 // The settings page, shown in workspace windows and on the start screen.
 // Every change is saved at once; changed items offer their default back.
 
-import { Button, LineEdit, ComboBox, SpinBox, Switch, Slider, ScrollView } from "std-widgets.slint";
+import { Button, LineEdit, ComboBox, SpinBox, Switch, Slider, ScrollView, Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Texts } from "texts.slint";
 import { SettingsData, SettingsFlags, ShortcutRow } from "types.slint";
-import { Muted, ToolButton } from "widgets.slint";
+import { Muted, ToolButton, KeyCap } from "widgets.slint";
 
 // What the page shows and what it reports; one per window, filled by Rust.
 export global SettingsState {
@@ -34,6 +34,10 @@ export global SettingsState {
     // A workspace window: its color and, when remote, its server.
     in property <bool> in-workspace;
     in property <[color]> colors;
+    // Accent colors to choose from; -1 is the system accent.
+    in property <[color]> accents;
+    in property <int> accent-index: -1;
+    callback set-accent(index: int);
     in property <int> color-index: -1;
     in property <string> remote-host;
     in property <string> version;
@@ -72,6 +76,8 @@ component Item inherits HorizontalLayout {
     in property <string> id;
     in property <bool> modified;
     in property <string> hint: Texts.setting-hint(root.id);
+    // Controls do not grow wider than this.
+    in property <length> control-width: Theme.base * 30;
     spacing: Theme.base * 1.5;
     padding-top: Theme.base * 0.6;
     padding-bottom: Theme.base * 0.6;
@@ -99,10 +105,15 @@ component Item inherits HorizontalLayout {
         }
     }
     VerticalLayout {
-        horizontal-stretch: 1;
+        // Takes the free width up to `control-width`; the rest stays empty.
+        horizontal-stretch: 100;
+        max-width: root.control-width;
         alignment: start;
         spacing: Theme.base * 0.4;
         @children
+    }
+    Rectangle {
+        horizontal-stretch: 1;
     }
 }
 
@@ -182,25 +193,45 @@ component TagList inherits VerticalLayout {
     }
 }
 
-// A key of the shortcut table: shows the chord, records a new one when
-// clicked.
+// A key of the shortcut table: the chord as key caps; a click records a new
+// one.
 component KeyChip inherits Rectangle {
     in property <string> id;
     in property <int> slot;
-    in property <string> chord;
+    in property <[string]> caps;
     property <bool> recording: SettingsState.capture-id == root.id && SettingsState.capture-slot == root.slot;
     callback record();
-    height: Theme.base * 1.8;
-    width: max(Theme.base * 9, label.preferred-width + Theme.base * 1.2);
+    height: Theme.base * 2.1;
     border-radius: Theme.radius;
     border-width: 1px;
-    border-color: root.recording ? Theme.accent : Theme.border;
-    background: root.recording ? Theme.accent-muted : touch.has-hover ? Theme.surface-hover : Theme.surface;
-    label := Text {
-        text: root.recording ? @tr("Press keys…") : root.chord == "" ? "+" : root.chord;
-        color: root.chord == "" && !root.recording ? Theme.text-muted : Theme.text;
-        font-family: root.chord == "" || root.recording ? "" : Theme.mono-font;
-        font-size: Theme.font-size-small;
+    border-color: root.recording ? Theme.accent : touch.has-hover ? Theme.border : transparent;
+    background: root.recording ? Theme.accent-muted : touch.has-hover ? Theme.surface : transparent;
+    accessible-role: button;
+    accessible-label: root.caps.length > 0 ? @tr("Change the key") : @tr("Add a key");
+    HorizontalLayout {
+        padding-left: Theme.base * 0.35;
+        padding-right: Theme.base * 0.35;
+        spacing: 3px;
+        alignment: start;
+        if root.recording: Text {
+            text: @tr("Press keys…");
+            color: Theme.text;
+            font-size: Theme.font-size-small;
+            vertical-alignment: center;
+        }
+        if !root.recording && root.caps.length == 0: Text {
+            text: @tr("+ Add");
+            color: touch.has-hover ? Theme.text : Theme.text-muted;
+            font-size: Theme.font-size-small;
+            vertical-alignment: center;
+        }
+        if !root.recording: HorizontalLayout {
+            spacing: 3px;
+            for cap in root.caps: KeyCap {
+                y: (parent.height - self.height) / 2;
+                text: cap;
+            }
+        }
     }
     touch := TouchArea {
         clicked => { root.record(); }
@@ -377,15 +408,72 @@ export component SettingsPage inherits Rectangle {
                         id: "language";
                         modified: SettingsState.modified.language;
                         ComboBox {
+                            max-width: Theme.base * 16;
                             model: [@tr("System"), "English", "Čeština"];
                             current-index <=> SettingsState.data.language;
                             selected => { SettingsState.edited(); }
+                        }
+                    }
+                    if root.section-shown("general") && SettingsState.shown.accent: Item {
+                        id: "accent";
+                        modified: SettingsState.modified.accent;
+                        HorizontalLayout {
+                            alignment: start;
+                            spacing: Theme.base * 0.45;
+                            // The system accent, with its name.
+                            Rectangle {
+                                width: system-row.preferred-width;
+                                height: Theme.base * 2;
+                                border-radius: self.height / 2;
+                                border-width: SettingsState.accent-index < 0 ? 2px : 1px;
+                                border-color: SettingsState.accent-index < 0 ? Theme.text : Theme.border;
+                                background: system-touch.has-hover ? Theme.surface-hover : transparent;
+                                system-row := HorizontalLayout {
+                                    padding-left: 3px;
+                                    padding-right: Theme.base * 0.6;
+                                    spacing: Theme.base * 0.4;
+                                    Rectangle {
+                                        y: (parent.height - self.height) / 2;
+                                        width: Theme.base * 1.5;
+                                        height: self.width;
+                                        border-radius: self.width / 2;
+                                        background: Palette.accent-background;
+                                    }
+                                    Text {
+                                        text: @tr("System");
+                                        color: Theme.text;
+                                        font-size: Theme.font-size-small;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                system-touch := TouchArea {
+                                    clicked => { SettingsState.set-accent(-1); }
+                                }
+                            }
+                            for tint[index] in SettingsState.accents: Rectangle {
+                                y: (parent.height - self.height) / 2;
+                                width: Theme.base * 2;
+                                height: self.width;
+                                border-radius: self.width / 2;
+                                border-width: index == SettingsState.accent-index ? 2px : 0px;
+                                border-color: Theme.text;
+                                Rectangle {
+                                    width: parent.width - 6px;
+                                    height: self.width;
+                                    border-radius: self.width / 2;
+                                    background: tint;
+                                }
+                                TouchArea {
+                                    clicked => { SettingsState.set-accent(index); }
+                                }
+                            }
                         }
                     }
                     if root.section-shown("general") && SettingsState.shown.font-size: Item {
                         id: "font-size";
                         modified: SettingsState.modified.font-size;
                         SpinBox {
+                            max-width: Theme.base * 9;
                             minimum: 10;
                             maximum: 24;
                             value <=> SettingsState.data.font-size;
@@ -441,6 +529,7 @@ export component SettingsPage inherits Rectangle {
                         id: "terminal-font-size";
                         modified: SettingsState.modified.terminal-font-size;
                         SpinBox {
+                            max-width: Theme.base * 9;
                             minimum: 10;
                             maximum: 24;
                             value <=> SettingsState.data.terminal-font-size;
@@ -526,6 +615,7 @@ export component SettingsPage inherits Rectangle {
                         }
                     }
                     if root.section-shown("keys"): VerticalLayout {
+                        max-width: Theme.base * 48;
                         for row in SettingsState.shortcuts: VerticalLayout {
                             if row.id == "": Text {
                                 text: Texts.shortcut-group(row.group);
@@ -555,16 +645,21 @@ export component SettingsPage inherits Rectangle {
                                     }
                                 }
                                 KeyChip {
+                                    width: Theme.base * 10.5;
                                     id: row.id;
                                     slot: 0;
-                                    chord: row.keys.length > 0 ? row.keys[0] : "";
+                                    caps: row.caps.length > 0 ? row.caps[0] : [];
                                     record => { root.start-capture(row.id, 0); }
                                 }
-                                if row.keys.length > 0: KeyChip {
-                                    id: row.id;
-                                    slot: 1;
-                                    chord: row.keys.length > 1 ? row.keys[1] : "";
-                                    record => { root.start-capture(row.id, 1); }
+                                Rectangle {
+                                    width: Theme.base * 10.5;
+                                    if row.keys.length > 0: KeyChip {
+                                        width: parent.width;
+                                        id: row.id;
+                                        slot: 1;
+                                        caps: row.caps.length > 1 ? row.caps[1] : [];
+                                        record => { root.start-capture(row.id, 1); }
+                                    }
                                 }
                                 Rectangle {
                                     width: Theme.base * 5.5;
@@ -589,6 +684,7 @@ export component SettingsPage inherits Rectangle {
                         id: "scan-depth";
                         modified: SettingsState.modified.scan-depth;
                         SpinBox {
+                            max-width: Theme.base * 9;
                             minimum: 1;
                             maximum: 20;
                             value <=> SettingsState.data.scan-depth;
@@ -630,6 +726,7 @@ export component SettingsPage inherits Rectangle {
                         modified: SettingsState.modified.update-source;
                         hint: SettingsState.data.update-source == 0 ? @tr("Checks the signed releases of the project on GitHub at start and twice a day.") : SettingsState.data.update-source == 1 ? @tr("Checks your own server with signed updates at start and twice a day.") : @tr("The app does not look for updates.");
                         ComboBox {
+                            max-width: Theme.base * 16;
                             model: [@tr("GitHub Releases"), @tr("Own server"), @tr("Off")];
                             current-index <=> SettingsState.data.update-source;
                             selected => { SettingsState.edited(); }
