@@ -99,9 +99,74 @@ pub fn added_file(path: &str, content: &str) -> Vec<DiffLine> {
     lines
 }
 
+/// Lines added and removed in a changed file.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct LineCount {
+    pub added: u32,
+    pub removed: u32,
+}
+
+/// Parses `git diff --numstat -z`: per file `added<TAB>removed<TAB>path<NUL>`,
+/// for a rename `added<TAB>removed<TAB><NUL>old<NUL>new<NUL>`. Binary files
+/// (`-` counts) are left out. Paths are those of the new side.
+pub fn parse_numstat(output: &[u8]) -> Vec<(String, LineCount)> {
+    let mut found = Vec::new();
+    let mut fields = output.split(|byte| *byte == 0);
+    while let Some(record) = fields.next() {
+        if record.is_empty() {
+            continue;
+        }
+        let text = String::from_utf8_lossy(record);
+        let mut parts = text.splitn(3, '\t');
+        let (Some(added), Some(removed), Some(path)) = (parts.next(), parts.next(), parts.next())
+        else {
+            continue;
+        };
+        let path = if path.is_empty() {
+            // A rename: the old path, then the new one.
+            let _old = fields.next();
+            match fields.next() {
+                Some(new) => String::from_utf8_lossy(new).into_owned(),
+                None => break,
+            }
+        } else {
+            path.to_owned()
+        };
+        if let (Ok(added), Ok(removed)) = (added.parse(), removed.parse()) {
+            found.push((path, LineCount { added, removed }));
+        }
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numstat_with_renames_and_binaries() {
+        let output = b"3\t1\tsrc/a.rs\0-\t-\timg.png\x002\t0\t\0old name.rs\0new name.rs\0";
+        assert_eq!(
+            parse_numstat(output),
+            [
+                (
+                    "src/a.rs".to_owned(),
+                    LineCount {
+                        added: 3,
+                        removed: 1
+                    }
+                ),
+                (
+                    "new name.rs".to_owned(),
+                    LineCount {
+                        added: 2,
+                        removed: 0
+                    }
+                ),
+            ]
+        );
+        assert!(parse_numstat(b"").is_empty());
+    }
 
     #[test]
     fn numbers_hunk_lines() {

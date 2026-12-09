@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
+use domain::git::diff::LineCount;
 use domain::git::{ChangeStatus, FileChange, owners};
 use domain::workspans::WorkLog;
 
@@ -33,6 +34,10 @@ pub struct ChangeView {
     pub change: FileChange,
     pub sessions: Vec<String>,
     pub guessed: bool,
+    /// Lines added and removed; none for binary or large files, folders,
+    /// submodules, ignored files, and from agents before 0.2.5.
+    #[serde(default)]
+    pub lines: Option<LineCount>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -110,6 +115,7 @@ pub fn compute(
                 change: change.clone(),
                 sessions,
                 guessed,
+                lines: state.lines.get(&change.path).copied(),
             });
         }
         if request.show_ignored {
@@ -136,6 +142,7 @@ pub fn compute(
                     change,
                     sessions,
                     guessed,
+                    lines: None,
                 });
             }
         }

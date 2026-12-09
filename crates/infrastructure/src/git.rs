@@ -1,14 +1,14 @@
 //! Reading git repositories. RepoHive never changes them: only the
 //! subcommands in `ALLOWED_SUBCOMMANDS` run, always without optional locks.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::SystemTime;
 
-use domain::git::diff::{DiffLine, added_file, parse_diff};
+use domain::git::diff::{DiffLine, LineCount, added_file, parse_diff, parse_numstat};
 use domain::git::graph::{GraphRow, layout};
 use domain::git::{ChangeStatus, FileChange, RepoKind, RepoStatus, parse_status};
 use globset::{Glob, GlobSet, GlobSetBuilder};
@@ -24,6 +24,8 @@ pub const MAX_DIFF_BYTES: usize = 400 * 1024;
 
 const MAX_COMMITS: usize = 100;
 const MAX_IGNORED_FILES: usize = 200;
+/// New files whose lines are counted, per repository and refresh.
+const MAX_COUNTED_FILES: usize = 300;
 const MAX_IGNORED_VISITS: usize = 5000;
 
 #[derive(Debug, thiserror::Error)]
@@ -180,6 +182,9 @@ pub struct RepoState {
     pub repo: Repo,
     pub status: RepoStatus,
     pub error: Option<String>,
+    /// Lines added and removed per changed file (by its path).
+    #[serde(default)]
+    pub lines: HashMap<String, LineCount>,
 }
 
 /// Reads the state of one repository. Untracked or ignored entries that are
@@ -206,18 +211,78 @@ pub fn status(repo: &Repo, show_ignored: bool, nested: &HashSet<PathBuf>) -> Rep
                 !(change.status == ChangeStatus::Untracked && is_nested(&change.path))
             });
             status.ignored.retain(|path| !is_nested(path));
+            let lines = line_counts(&repo.path, &status);
             RepoState {
                 repo: repo.clone(),
                 status,
                 error: None,
+                lines,
             }
         }
         Err(error) => RepoState {
             repo: repo.clone(),
             status: RepoStatus::default(),
             error: Some(error.to_string()),
+            lines: HashMap::new(),
         },
     }
+}
+
+/// Lines added and removed in the changed files: tracked files by
+/// `git diff --numstat` against HEAD, new files by counting their lines.
+/// Binary and large files, folders and submodules get no count.
+fn line_counts(repo: &Path, status: &RepoStatus) -> HashMap<String, LineCount> {
+    let mut lines = HashMap::new();
+    let tracked = status.changes.iter().any(|change| {
+        !change.submodule
+            && !matches!(
+                change.status,
+                ChangeStatus::Untracked | ChangeStatus::Ignored
+            )
+    });
+    if tracked {
+        let args: &[&str] = if status.branch.oid.is_some() {
+            &["diff", "-M", "--numstat", "-z", "HEAD", "--"]
+        } else {
+            &["diff", "--cached", "--numstat", "-z", "--"]
+        };
+        if let Ok(output) = run(repo, args) {
+            lines.extend(parse_numstat(&output));
+        }
+    }
+    let untracked = status
+        .changes
+        .iter()
+        .filter(|change| change.status == ChangeStatus::Untracked && !change.path.ends_with('/'))
+        .take(MAX_COUNTED_FILES);
+    for change in untracked {
+        if let Some(count) = count_lines(&repo.join(&change.path)) {
+            lines.insert(change.path.clone(), count);
+        }
+    }
+    for change in &status.changes {
+        if change.submodule {
+            lines.remove(&change.path);
+        }
+    }
+    lines
+}
+
+/// The lines of a new text file, as all added.
+fn count_lines(path: &Path) -> Option<LineCount> {
+    let metadata = std::fs::symlink_metadata(path).ok()?;
+    if !metadata.is_file() || metadata.len() as usize > MAX_DIFF_BYTES {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    if bytes[..bytes.len().min(8000)].contains(&0) {
+        return None;
+    }
+    let mut added = bytes.iter().filter(|byte| **byte == b'\n').count() as u32;
+    if bytes.last().is_some_and(|byte| *byte != b'\n') {
+        added += 1;
+    }
+    Some(LineCount { added, removed: 0 })
 }
 
 /// Reads all repositories, at most `MAX_PARALLEL` at once, in the order given.

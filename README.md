@@ -36,16 +36,17 @@ repositories at once. It works just as well with a single repository or a folder
   those started outside RepoHive, searchable by name and first message. Choosing one returns it
   to the tree and resumes it.
 - **Read-only git overview** of every repository in the workspace: branch or detached commit,
-  ahead/behind and the number of changes, grouped by top-level folder; click a repository to
-  see its changed files and a file to see its diff against HEAD. A search field filters
-  repositories and changed files by path.
+  ahead/behind, the number of changes and lines added and removed, grouped by top-level
+  folder; click a repository to see its changed files and a file to see its diff against HEAD.
+  A search field filters repositories and changed files by path. Esc returns to the sessions.
 - **Which session changed what.** Files edited by a session (its `Edit`, `Write`,
   `MultiEdit` and `NotebookEdit` tool calls, including subagents) are attributed to it.
   Changes without such a record (shell commands, generators) are attributed by time and marked
   "likely". A side panel next to the terminal shows the files that session changed, created or
-  deleted as a tree per repository, and the recent commits of a repository with a branch graph
-  (HEAD by default, any local or remote branch on request; repositories can be searched by
-  name or path).
+  deleted as a tree per repository with lines added and removed; clicking a file opens its
+  diff on the git overview. The panel also shows the recent commits of a repository with a
+  branch graph (HEAD by default, any local or remote branch on request; repositories can be
+  searched by name or path). Its tabs count the session's files and the commits to push.
 - **Workspaces on other computers.** Connect to a Linux server over SSH (your
   `~/.ssh/config`, keys and ssh-agent apply), choose a folder there and work as if it were
   local: Claude Code and git run on the server. Sessions keep running when the connection
@@ -111,12 +112,14 @@ prompt, `edit <path>` to simulate an edit and `exit` to end it.
 | ↑ / ↓ | session tree | select a session |
 | Enter | session tree | go to its terminal |
 | right click | session tree | menu: open, rename, move, copy session ID, remove |
+| right click | changed file | menu: show in git overview, open, open its folder, copy path |
 | F2 | session tree | rename |
 | Delete | session tree | remove (asks while it runs) |
 | Alt+↑ / Alt+↓ | session tree | move |
 | Ctrl+Shift+↑ / ↓ | terminal | previous / next session |
 | Ctrl+Shift+C / V | terminal | copy / paste |
 | Ctrl+Shift+G | terminal | git overview filtered to this session |
+| Esc or Ctrl+Shift+G | git overview | back to the sessions |
 | Shift+Enter | terminal | new line in the Claude Code prompt |
 | Ctrl+Shift+T or Ctrl+` | anywhere | open the shell terminal, move to it, or hide it |
 | ↑ / ↓ | shell splitter | resize the shell terminal |

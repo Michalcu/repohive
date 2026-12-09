@@ -147,6 +147,63 @@ export component ToolButton inherits Rectangle {
     }
 }
 
+// A tab of a panel: a label and an optional count after it.
+export component TabButton inherits Rectangle {
+    in property <string> text;
+    in property <string> count;
+    in property <color> count-color: Theme.text-muted;
+    in property <string> accessible-count;
+    in property <bool> active;
+    callback clicked;
+    min-width: row.preferred-width;
+    height: Theme.base * 2;
+    border-radius: Theme.radius;
+    background: root.active ? Theme.accent-muted : touch.has-hover ? Theme.surface-hover : transparent;
+    border-width: focus.has-focus ? 2px : 0px;
+    border-color: Theme.accent;
+    accessible-role: tab;
+    accessible-label: root.accessible-count == "" ? root.text : root.text + ", " + root.accessible-count;
+    accessible-action-default => { root.clicked(); }
+
+    row := HorizontalLayout {
+        padding-left: Theme.base * 0.7;
+        padding-right: Theme.base * 0.7;
+        spacing: Theme.base * 0.4;
+        Text {
+            text: root.text;
+            color: root.active ? Theme.text : Theme.text-muted;
+            font-size: Theme.font-size-body;
+            vertical-alignment: center;
+        }
+        if root.count != "": Rectangle {
+            y: (parent.height - self.height) / 2;
+            height: Theme.base * 1.2;
+            width: max(self.height, count-text.preferred-width + Theme.base * 0.7);
+            border-radius: self.height / 2;
+            background: root.count-color.with-alpha(0.16);
+            count-text := Text {
+                text: root.count;
+                color: root.count-color;
+                font-size: Theme.base * 0.72;
+                font-weight: 700;
+            }
+        }
+    }
+    focus := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == " " || event.text == "\n" {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
 // A dimmed layer with a centered panel for dialogs.
 export component Modal inherits Rectangle {
     in property <length> panel-width: 520px;

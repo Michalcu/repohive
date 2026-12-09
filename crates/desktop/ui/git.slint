@@ -37,11 +37,38 @@ export global GitColors {
     }
 }
 
+// Lines added and removed, as "+12 −3".
+component LineCounts inherits HorizontalLayout {
+    in property <int> added;
+    in property <int> removed;
+    spacing: Theme.base * 0.3;
+    if root.added > 0 || root.removed == 0: Text {
+        text: "+" + root.added;
+        color: Theme.success;
+        font-family: Theme.mono-font;
+        font-size: Theme.font-size-small;
+        vertical-alignment: center;
+    }
+    if root.removed > 0: Text {
+        text: "−" + root.removed;
+        color: Theme.danger;
+        font-family: Theme.mono-font;
+        font-size: Theme.font-size-small;
+        vertical-alignment: center;
+    }
+}
+
 // Rows of repositories and changed files.
 export component ChangeList inherits Rectangle {
     in property <[GitRow]> rows;
     in property <string> empty-text;
+    // In the session's panel a click opens the file on the git page.
+    in property <bool> side;
+    // Files are on this computer and can be opened.
+    in property <bool> can-open: true;
     callback file-selected(repo: int, file: int);
+    // "git", "open", "folder", "copy" or "copy-relative".
+    callback file-action(action: string, repo: int, file: int);
     callback repo-toggled(repo: int);
     callback folder-toggled(key: string);
     property <length> indent: Theme.base * 1.1;
@@ -120,6 +147,10 @@ export component ChangeList inherits Rectangle {
                     overflow: elide;
                     max-width: Theme.base * 16;
                 }
+                if row.error == "" && row.has-lines: LineCounts {
+                    added: row.added;
+                    removed: row.removed;
+                }
                 if row.error == "": Rectangle {
                     y: (parent.height - self.height) / 2;
                     height: Theme.base * 1.3;
@@ -174,6 +205,10 @@ export component ChangeList inherits Rectangle {
                     overflow: elide;
                     horizontal-stretch: 1;
                 }
+                if row.has-lines: LineCounts {
+                    added: row.added;
+                    removed: row.removed;
+                }
                 if row.submodule: Tag {
                     y: (parent.height - self.height) / 2;
                     text: @tr("submodule");
@@ -187,6 +222,14 @@ export component ChangeList inherits Rectangle {
                     overflow: elide;
                     max-width: Theme.base * 14;
                 }
+                // A click leaves for the git page; say so on hover.
+                if root.side: Text {
+                    width: Theme.base * 0.9;
+                    text: file-touch.has-hover ? "↗" : "";
+                    color: Theme.accent;
+                    vertical-alignment: center;
+                    horizontal-alignment: center;
+                }
             }
             file-touch := TouchArea {
                 enabled: row.row-kind == "file" || row.row-kind == "folder" || (row.row-kind == "repo" && row.change-count > 0);
@@ -197,6 +240,32 @@ export component ChangeList inherits Rectangle {
                         root.folder-toggled(row.detail);
                     } else {
                         root.repo-toggled(row.repo);
+                    }
+                }
+            }
+            if row.row-kind == "file": ContextMenuArea {
+                Menu {
+                    if root.side: MenuItem {
+                        title: @tr("Show in git overview");
+                        activated => { root.file-action("git", row.repo, row.file); }
+                    }
+                    MenuItem {
+                        title: @tr("Open");
+                        enabled: root.can-open && row.status != "deleted";
+                        activated => { root.file-action("open", row.repo, row.file); }
+                    }
+                    MenuItem {
+                        title: @tr("Open containing folder");
+                        enabled: root.can-open;
+                        activated => { root.file-action("folder", row.repo, row.file); }
+                    }
+                    MenuItem {
+                        title: @tr("Copy path");
+                        activated => { root.file-action("copy", row.repo, row.file); }
+                    }
+                    MenuItem {
+                        title: @tr("Copy relative path");
+                        activated => { root.file-action("copy-relative", row.repo, row.file); }
                     }
                 }
             }
@@ -377,91 +446,111 @@ export component GitPage inherits Rectangle {
     callback repo-toggled(repo: int);
     callback expand-all(expand: bool);
     callback search(text: string);
+    in property <bool> can-open: true;
+    callback file-action(action: string, repo: int, file: int);
+    // Back to the sessions (Esc).
+    callback close();
     property <bool> help;
 
     background: Theme.background;
-    VerticalLayout {
-        padding: Theme.base * 0.6;
-        spacing: Theme.base * 0.5;
-        HorizontalLayout {
-            spacing: Theme.base * 0.8;
-            height: Theme.base * 2.4;
-            Text {
-                text: @tr("Git overview");
-                color: Theme.text;
-                font-size: Theme.base * 1.15;
-                font-weight: 600;
-                vertical-alignment: center;
+    init => { keys.focus(); }
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.close();
+                return accept;
             }
-            LineEdit {
-                horizontal-stretch: 1;
-                min-width: Theme.base * 14;
-                placeholder-text: @tr("Search repositories and files");
-                edited(text) => { root.search(text); }
+            if event.modifiers.control && event.modifiers.shift && (event.text == "g" || event.text == "G" || event.text == "\u{7}") {
+                root.close();
+                return accept;
             }
-            Button {
-                text: root.busy ? @tr("Refreshing…") : @tr("Refresh");
-                enabled: !root.busy;
-                clicked => { root.refresh(); }
-            }
-            ToolButton {
-                y: (parent.height - self.height) / 2;
-                text: "?";
-                active: root.help;
-                accessible-label: @tr("How changes are assigned to sessions");
-                clicked => { root.help = !root.help; }
-            }
+            return reject;
         }
-        HorizontalLayout {
-            spacing: Theme.base * 0.8;
-            height: Theme.base * 2.4;
-            Switch {
-                text: @tr("Only repositories with changes");
-                checked <=> root.only-changed;
-                toggled => { root.only-changed-toggled(self.checked); }
-            }
-            ComboBox {
-                model: root.filter-options;
-                current-index <=> root.filter-index;
-                selected => { root.filter-changed(self.current-index); }
-                min-width: Theme.base * 14;
-            }
-            ToolButton {
-                y: (parent.height - self.height) / 2;
-                text: @tr("Expand all");
-                clicked => { root.expand-all(true); }
-            }
-            ToolButton {
-                y: (parent.height - self.height) / 2;
-                text: @tr("Collapse all");
-                clicked => { root.expand-all(false); }
-            }
-            Muted {
-                text: root.summary;
-                vertical-alignment: center;
-                horizontal-alignment: right;
-                horizontal-stretch: 1;
-                wrap: no-wrap;
-                overflow: elide;
-            }
-        }
-        if root.help: Muted {
-            text: @tr("A file belongs to a session when the session edited it with its edit tools. Changes made through the shell are assigned by time and marked \"likely\". When two sessions edit the same file, the diff is shared.");
-        }
-        HorizontalLayout {
+        VerticalLayout {
+            padding: Theme.base * 0.6;
             spacing: Theme.base * 0.5;
-            ChangeList {
-                width: parent.width * 0.45;
-                rows: root.rows;
-                empty-text: root.empty-text;
-                file-selected(repo, file) => { root.file-selected(repo, file); }
-                repo-toggled(repo) => { root.repo-toggled(repo); }
+            HorizontalLayout {
+                spacing: Theme.base * 0.8;
+                height: Theme.base * 2.4;
+                Text {
+                    text: @tr("Git overview");
+                    color: Theme.text;
+                    font-size: Theme.base * 1.15;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                LineEdit {
+                    horizontal-stretch: 1;
+                    min-width: Theme.base * 14;
+                    placeholder-text: @tr("Search repositories and files");
+                    edited(text) => { root.search(text); }
+                }
+                Button {
+                    text: root.busy ? @tr("Refreshing…") : @tr("Refresh");
+                    enabled: !root.busy;
+                    clicked => { root.refresh(); }
+                }
+                ToolButton {
+                    y: (parent.height - self.height) / 2;
+                    text: "?";
+                    active: root.help;
+                    accessible-label: @tr("How changes are assigned to sessions");
+                    clicked => { root.help = !root.help; }
+                }
             }
-            DiffView {
-                title: root.diff-title;
-                subtitle: root.diff-subtitle;
-                rows: root.diff-rows;
-                note: root.diff-note;
+            HorizontalLayout {
+                spacing: Theme.base * 0.8;
+                height: Theme.base * 2.4;
+                Switch {
+                    text: @tr("Only repositories with changes");
+                    checked <=> root.only-changed;
+                    toggled => { root.only-changed-toggled(self.checked); }
+                }
+                ComboBox {
+                    model: root.filter-options;
+                    current-index <=> root.filter-index;
+                    selected => { root.filter-changed(self.current-index); }
+                    min-width: Theme.base * 14;
+                }
+                ToolButton {
+                    y: (parent.height - self.height) / 2;
+                    text: @tr("Expand all");
+                    clicked => { root.expand-all(true); }
+                }
+                ToolButton {
+                    y: (parent.height - self.height) / 2;
+                    text: @tr("Collapse all");
+                    clicked => { root.expand-all(false); }
+                }
+                Muted {
+                    text: root.summary;
+                    vertical-alignment: center;
+                    horizontal-alignment: right;
+                    horizontal-stretch: 1;
+                    wrap: no-wrap;
+                    overflow: elide;
+                }
+            }
+            if root.help: Muted {
+                text: @tr("A file belongs to a session when the session edited it with its edit tools. Changes made through the shell are assigned by time and marked \"likely\". When two sessions edit the same file, the diff is shared.");
+            }
+            HorizontalLayout {
+                spacing: Theme.base * 0.5;
+                ChangeList {
+                    width: parent.width * 0.45;
+                    rows: root.rows;
+                    empty-text: root.empty-text;
+                    can-open: root.can-open;
+                    file-selected(repo, file) => { root.file-selected(repo, file); }
+                    file-action(action, repo, file) => { root.file-action(action, repo, file); }
+                    repo-toggled(repo) => { root.repo-toggled(repo); }
+                }
+                DiffView {
+                    title: root.diff-title;
+                    subtitle: root.diff-subtitle;
+                    rows: root.diff-rows;
+                    note: root.diff-note;
+                }
             }
         }
     }

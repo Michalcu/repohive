@@ -19,6 +19,21 @@ fn split_name(rel: &str) -> (SharedString, String) {
     }
 }
 
+/// Lines added and removed in some changes, and whether any of them has a
+/// count at all.
+fn line_sum<'a>(changes: impl IntoIterator<Item = &'a ChangeView>) -> (i32, i32, bool) {
+    changes.into_iter().filter_map(|change| change.lines).fold(
+        (0, 0, false),
+        |(added, removed, _), lines| {
+            (
+                added.saturating_add(lines.added as i32),
+                removed.saturating_add(lines.removed as i32),
+                true,
+            )
+        },
+    )
+}
+
 /// How rows are filtered.
 pub struct RowFilter<'a> {
     /// Show only files of this session (and only repositories that have some).
@@ -110,6 +125,7 @@ pub fn rows(overview: &Overview, filter: &RowFilter) -> Vec<GitRow> {
                 .expanded
                 .is_none_or(|set| set.contains(&repo.repo.path));
         let change_count = files.len() as i32;
+        let (added, removed, has_lines) = line_sum(files.iter().map(|(_, change)| *change));
         rows.push(GitRow {
             row_kind: "repo".into(),
             repo: repo_index as i32,
@@ -130,6 +146,9 @@ pub fn rows(overview: &Overview, filter: &RowFilter) -> Vec<GitRow> {
             change_count,
             error: repo.error.clone().unwrap_or_default().into(),
             expanded,
+            added,
+            removed,
+            has_lines,
             ..Default::default()
         });
         if !expanded {
@@ -156,6 +175,9 @@ pub fn rows(overview: &Overview, filter: &RowFilter) -> Vec<GitRow> {
                 sessions: names.join(", ").into(),
                 guessed: change.guessed,
                 selected: filter.selected == Some((repo_index, file_index)),
+                added: change.lines.map_or(0, |lines| lines.added as i32),
+                removed: change.lines.map_or(0, |lines| lines.removed as i32),
+                has_lines: change.lines.is_some(),
                 ..Default::default()
             });
         }
@@ -198,14 +220,17 @@ pub fn session_tree(
     for (repo_index, repo) in overview.repos.iter().enumerate() {
         let mut tree = Folder::default();
         let mut count = 0;
+        let mut owned = Vec::new();
         for (file_index, change) in repo.changes.iter().enumerate() {
             if change.sessions.iter().any(|owner| owner == session) {
                 let path = change.change.path.trim_end_matches('/');
                 let parts: Vec<&str> = path.split('/').collect();
                 tree.insert(&parts, file_index, change);
+                owned.push(change);
                 count += 1;
             }
         }
+        let (added, removed, has_lines) = line_sum(owned);
         if count == 0 {
             continue;
         }
@@ -234,6 +259,9 @@ pub fn session_tree(
             has_upstream: repo.has_upstream,
             change_count: count,
             expanded,
+            added,
+            removed,
+            has_lines,
             ..Default::default()
         });
         if expanded {
@@ -319,6 +347,9 @@ fn emit_folder(
             guessed: change.guessed,
             selected: selected == Some((repo_index, *file_index)),
             depth,
+            added: change.lines.map_or(0, |lines| lines.added as i32),
+            removed: change.lines.map_or(0, |lines| lines.removed as i32),
+            has_lines: change.lines.is_some(),
             ..Default::default()
         });
     }
@@ -341,6 +372,7 @@ mod tests {
             },
             sessions: vec![owner.into()],
             guessed: false,
+            lines: None,
         }
     }
 
@@ -375,6 +407,29 @@ mod tests {
         rows.iter()
             .map(|row| (row.row_kind.to_string(), row.depth, row.text.to_string()))
             .collect()
+    }
+
+    #[test]
+    fn repositories_sum_the_lines_of_their_files() {
+        let mut overview = overview();
+        let lines = |added, removed| Some(domain::git::diff::LineCount { added, removed });
+        overview.repos[0].changes[0].lines = lines(10, 2);
+        overview.repos[0].changes[2].lines = lines(1, 0);
+        overview.repos[0].changes[3].lines = lines(100, 100);
+        let rows = session_tree(&overview, "a", None, &HashSet::new(), "root".into());
+        assert_eq!(
+            (rows[0].added, rows[0].removed, rows[0].has_lines),
+            (11, 2, true)
+        );
+        let create = rows.iter().find(|row| row.text == "create.rs").unwrap();
+        assert_eq!(
+            (create.added, create.removed, create.has_lines),
+            (10, 2, true)
+        );
+        let delete = rows.iter().find(|row| row.text == "delete.rs").unwrap();
+        assert!(!delete.has_lines);
+        let rows = session_tree(&overview, "b", None, &HashSet::new(), "root".into());
+        assert_eq!((rows[0].added, rows[0].removed), (100, 100));
     }
 
     #[test]

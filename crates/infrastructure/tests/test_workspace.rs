@@ -119,6 +119,7 @@ fn overview_matches_plain_git() {
         .find(|c| c.status == ChangeStatus::Renamed)
         .unwrap();
     assert_eq!(renamed.path, "README#api.md");
+    assert!(api.lines.contains_key("README#api.md"), "{:?}", api.lines);
     let diff = git::diff(&api.repo.path, renamed, true).unwrap();
     assert!(
         diff.lines
@@ -128,6 +129,7 @@ fn overview_matches_plain_git() {
 
     let core = states.iter().find(|s| s.repo.rel == "libs/core").unwrap();
     let submodule = core.status.changes.iter().find(|c| c.submodule).unwrap();
+    assert!(!core.lines.contains_key(&submodule.path));
     assert_eq!(submodule.path, "vendor/lib#stable");
     let diff = git::diff(&core.repo.path, submodule, true).unwrap();
     assert!(
@@ -150,6 +152,11 @@ fn overview_matches_plain_git() {
     let untracked = &web.status.changes[0];
     let diff = git::diff(&web.repo.path, untracked, true).unwrap();
     assert_eq!(diff.lines.last().unwrap().text, "+body{}");
+    let count = web.lines[&untracked.path];
+    assert_eq!(
+        (count.added, count.removed),
+        (diff.lines.len() as u32 - 1, 0)
+    );
 
     let log = git::log(&api.repo.path, true, true).unwrap();
     let places: Vec<git::CommitPlace> = log.commits.iter().map(|c| c.place).collect();

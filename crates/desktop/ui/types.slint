@@ -50,6 +50,11 @@ export struct GitRow {
     depth: int,
     // Repository rows: the folder the repository lies in, shown after its name.
     folder: string,
+    // Lines added and removed (a repository row sums its files); shown when
+    // `has-lines`.
+    added: int,
+    removed: int,
+    has-lines: bool,
 }
 
 export struct GraphSegment {

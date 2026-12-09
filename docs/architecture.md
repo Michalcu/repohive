@@ -112,6 +112,10 @@ spaces), and sets `GIT_OPTIONAL_LOCKS=0`.
 - **Diff** against HEAD (`diff -M HEAD -- [orig] path`, `--cached` before the first commit,
   `--submodule=log` for submodules); untracked and ignored files are shown whole. Large and
   binary files are only described; diffs are cut at 400 kB.
+- **Lines added and removed:** `diff -M --numstat -z HEAD` (`--cached` before the first
+  commit) for repositories with tracked changes, parsed in `domain::git::diff`; new files are
+  counted directly (at most 300 per repository, text files up to 400 kB). Binary files,
+  folders and submodules get no count.
 - **Log:** the last 100 commits of HEAD and its upstream; commits only local or only on the
   server are marked. `domain::git::graph` lays out at most 8 lanes.
 

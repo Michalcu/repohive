@@ -615,3 +615,30 @@ msgstr "Skryje terminál; shelly běží dál (Ctrl+Shift+T)."
 
 msgid "Terminal {}"
 msgstr "Terminál {}"
+
+msgid "Show in git overview"
+msgstr "Zobrazit v Git přehledu"
+
+msgid "Open"
+msgstr "Otevřít"
+
+msgid "Open containing folder"
+msgstr "Otevřít nadřazenou složku"
+
+msgid "Copy path"
+msgstr "Kopírovat cestu"
+
+msgid "Copy relative path"
+msgstr "Kopírovat relativní cestu"
+
+msgid "{n} file"
+msgid_plural "{n} files"
+msgstr[0] "{n} soubor"
+msgstr[1] "{n} soubory"
+msgstr[2] "{n} souborů"
+
+msgid "{n} commit to push"
+msgid_plural "{n} commits to push"
+msgstr[0] "{n} commit k odeslání"
+msgstr[1] "{n} commity k odeslání"
+msgstr[2] "{n} commitů k odeslání"

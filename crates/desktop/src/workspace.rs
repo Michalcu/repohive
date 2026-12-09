@@ -323,6 +323,7 @@ impl Workspace {
             None => self.path_text.clone(),
         };
         self.window.set_shell_label(label.into());
+        self.window.set_local_files(self.host.remote().is_none());
         for view in [&self.view, &self.shell_view] {
             let mut view = view.borrow_mut();
             view.set_font(&config.terminal_font, config.terminal_font_size as f32);
@@ -664,9 +665,15 @@ impl Workspace {
             let weak = weak.clone();
             move |repo, file| {
                 if let Some(ws) = weak.upgrade() {
-                    ws.git.borrow_mut().side_selected = Some((repo as usize, file as usize));
-                    ws.rebuild_rows();
-                    ws.load_diff(repo as usize, file as usize, true);
+                    ws.show_in_git(repo as usize, file as usize);
+                }
+            }
+        });
+        window.on_file_action({
+            let weak = weak.clone();
+            move |action, repo, file| {
+                if let Some(ws) = weak.upgrade() {
+                    ws.file_action(&action, repo as usize, file as usize);
                 }
             }
         });
@@ -682,6 +689,7 @@ impl Workspace {
                     }
                     git.commit_repo = path;
                     drop(git);
+                    ws.update_side_ahead();
                     ws.load_commits();
                 }
             }
@@ -723,7 +731,7 @@ impl Workspace {
                 if let Some(ws) = weak.upgrade() {
                     ws.git.borrow_mut().selected = Some((repo as usize, file as usize));
                     ws.rebuild_rows();
-                    ws.load_diff(repo as usize, file as usize, false);
+                    ws.load_diff(repo as usize, file as usize);
                 }
             }
         });
@@ -1422,7 +1430,6 @@ impl Workspace {
             git.commit_repo = None;
         }
         self.update_commit_repos();
-        self.clear_side_diff();
         self.refresh_sessions();
         self.rebuild_rows();
         if focus_terminal {
@@ -1612,6 +1619,13 @@ impl Workspace {
     }
 
     fn open_git_for_active(&self) {
+        self.filter_git_to_active();
+        self.show_page("git");
+        self.rebuild_rows();
+    }
+
+    /// Filters the git page to the active session.
+    fn filter_git_to_active(&self) {
         let active = self.active.borrow().clone();
         let index = active
             .and_then(|key| self.sessions.tree().iter().position(|item| item.key == key))
@@ -1619,8 +1633,94 @@ impl Workspace {
             .unwrap_or(0);
         self.git.borrow_mut().filter = index;
         self.window.set_git_filter_index(index as i32);
+    }
+
+    /// A file of the session's panel on the git page, with its diff. The
+    /// page shows the session's files, unless the file is not among them.
+    fn show_in_git(&self, repo_index: usize, file_index: usize) {
+        let owned = {
+            let git = self.git.borrow();
+            let active = self.active.borrow();
+            git.overview
+                .as_ref()
+                .and_then(|overview| overview.repos.get(repo_index)?.changes.get(file_index))
+                .is_some_and(|change| {
+                    active
+                        .as_deref()
+                        .is_some_and(|key| change.sessions.iter().any(|owner| owner == key))
+                })
+        };
+        if owned {
+            self.filter_git_to_active();
+        } else {
+            self.git.borrow_mut().filter = 0;
+            self.window.set_git_filter_index(0);
+        }
+        {
+            let mut git = self.git.borrow_mut();
+            git.side_selected = Some((repo_index, file_index));
+            git.selected = Some((repo_index, file_index));
+            let path = git
+                .overview
+                .as_ref()
+                .and_then(|overview| overview.repos.get(repo_index))
+                .map(|repo| repo.repo.path.clone());
+            if let Some(path) = path {
+                git.expanded.insert(path);
+            }
+        }
         self.show_page("git");
         self.rebuild_rows();
+        self.load_diff(repo_index, file_index);
+    }
+
+    /// An action from the menu of a changed file.
+    fn file_action(&self, action: &str, repo_index: usize, file_index: usize) {
+        if action == "git" {
+            self.show_in_git(repo_index, file_index);
+            return;
+        }
+        let Some((repo_path, repo_rel, change)) = ({
+            let git = self.git.borrow();
+            git.overview.as_ref().and_then(|overview| {
+                let repo = overview.repos.get(repo_index)?;
+                let change = repo.changes.get(file_index)?;
+                Some((
+                    repo.repo.path.clone(),
+                    repo.repo.rel.clone(),
+                    change.change.path.trim_end_matches('/').to_owned(),
+                ))
+            })
+        }) else {
+            return;
+        };
+        let full = repo_path.join(&change);
+        match action {
+            "open" | "folder" if self.host.remote().is_none() => {
+                let target = if action == "open" {
+                    full
+                } else {
+                    full.parent().map(PathBuf::from).unwrap_or(repo_path)
+                };
+                if let Err(error) = open::that_detached(&target) {
+                    self.show_error("open-failed", &format!("{}: {error}", target.display()));
+                }
+            }
+            "copy" | "copy-relative" => {
+                let text = if action == "copy" {
+                    full.to_string_lossy().into_owned()
+                } else if repo_rel.is_empty() {
+                    change
+                } else {
+                    format!("{repo_rel}/{change}")
+                };
+                let Some(app) = self.app() else { return };
+                if let Err(error) = app.with_clipboard(|clipboard| clipboard.set_text(text)) {
+                    self.show_error("clipboard", &error);
+                }
+            }
+            _ => {}
+        }
     }
 
     pub fn on_hook(&self, event: HookEvent) {
@@ -2236,12 +2336,30 @@ impl Workspace {
             ),
             None => Vec::new(),
         };
+        let count: i32 = side_rows
+            .iter()
+            .filter(|row| row.row_kind == "repo")
+            .map(|row| row.change_count)
+            .sum();
+        self.window.set_side_change_count(count);
         set_vec_model(self.window.get_side_rows(), side_rows, |model| {
             self.window.set_side_rows(model)
         });
     }
 
-    fn load_diff(&self, repo_index: usize, file_index: usize, side: bool) {
+    /// Commits to push in the repository of the commits tab.
+    fn update_side_ahead(&self) {
+        let git = self.git.borrow();
+        let ahead = git
+            .overview
+            .as_ref()
+            .zip(git.commit_repo.as_ref())
+            .and_then(|(overview, path)| overview.repos.iter().find(|repo| repo.repo.path == *path))
+            .map_or(0, |repo| repo.ahead as i32);
+        self.window.set_side_ahead(ahead);
+    }
+
+    fn load_diff(&self, repo_index: usize, file_index: usize) {
         let Some(overview) = self.git.borrow().overview.clone() else {
             return;
         };
@@ -2257,13 +2375,8 @@ impl Workspace {
             format!("{}/{}", repo.repo.rel, change.change.path)
         };
         let status: SharedString = change.change.status.code().into();
-        if side {
-            self.window.set_side_diff_title(title.into());
-            self.window.set_side_diff_subtitle(status);
-        } else {
-            self.window.set_diff_title(title.into());
-            self.window.set_diff_subtitle(status);
-        }
+        self.window.set_diff_title(title.into());
+        self.window.set_diff_subtitle(status);
         let repo_path = repo.repo.path.clone();
         let file = change.change.clone();
         let has_head = repo.has_head;
@@ -2276,14 +2389,14 @@ impl Workspace {
             Box::new(move |result| {
                 post(move |app| {
                     if let Some(ws) = app.workspaces.borrow().get(&id).cloned() {
-                        ws.diff_ready(result, side, status);
+                        ws.diff_ready(result, status);
                     }
                 });
             }),
         );
     }
 
-    fn diff_ready(&self, result: Result<DiffResult, String>, side: bool, status: ChangeStatus) {
+    fn diff_ready(&self, result: Result<DiffResult, String>, status: ChangeStatus) {
         let texts = self.window.global::<Texts>();
         let (rows, note) = match result {
             Ok(diff) => {
@@ -2327,20 +2440,9 @@ impl Workspace {
                 texts.invoke_error("git-failed".into(), error.into()),
             ),
         };
-        let model = ModelRc::new(VecModel::from(rows));
-        if side {
-            self.window.set_side_diff_rows(model);
-            self.window.set_side_diff_note(note);
-        } else {
-            self.window.set_diff_rows(model);
-            self.window.set_diff_note(note);
-        }
-    }
-
-    fn clear_side_diff(&self) {
-        self.window.set_side_diff_title(SharedString::new());
-        self.window.set_side_diff_rows(ModelRc::default());
-        self.window.set_side_diff_note(SharedString::new());
+        self.window
+            .set_diff_rows(ModelRc::new(VecModel::from(rows)));
+        self.window.set_diff_note(note);
     }
 
     /// The repositories offered in the commits tab: those the active session
@@ -2412,6 +2514,7 @@ impl Workspace {
         if self.window.get_commit_repo_index() != index as i32 {
             self.window.set_commit_repo_index(index as i32);
         }
+        self.update_side_ahead();
         if self.window.get_side_tab() == 1 {
             self.load_commits();
         }
