@@ -65,6 +65,8 @@ steps=(
     --step "type:edit services/api/src/middleware/rate_limit.rs" --step key:Return --step sleep:1
     --step "type:edit services/api/tests/login_limits.rs" --step key:Return --step sleep:4
     --step "shot:$out/sessions.png"
+    # The list of workspaces, with the states of the sessions above.
+    --step click:1341,24 --step sleep:2 --step "shot:$out/home.png"
 )
 snap "$out/sessions-end.png" "$ws" "${steps[@]}"
 
@@ -74,11 +76,13 @@ snap "$out/git-overview.png" "$ws" --step click:1020,30 --step sleep:3 --step cl
 
 # Commits of a repository with its branch graph.
 snap "$out/commits.png" "$ws" --step "click:$(row 0)" --step sleep:3 --step click:1096,98 --step sleep:2 \
-    --step click:1180,137 --step type:api --step key:Return --step sleep:3
+    --step click:1180,137 --step type:api --step key:Return --step sleep:3 --step click:600,600 --step sleep:1
 
-# The list of workspaces.
-xvfb-run -a -s "-screen 0 1400x900x24" python3 scripts/ui_snapshot.py --wait 5 --out "$out/home.png" 2>/dev/null
-convert "$out/home.png" -crop 860x640+0+0 +repage "$out/home.png"
+# Settings, at the keyboard shortcuts.
+snap "$out/settings.png" "$ws" --step click:1082,24 --step sleep:2 --step click:100,232 --step sleep:2
+
+# The start screen opens over the workspace window; keep only its cards.
+convert "$out/home.png" -crop 860x360+0+0 +repage "$out/home.png"
 
 rm -f "$out/sessions-end.png"
 echo "Screenshots in $out:"

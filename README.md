@@ -64,6 +64,11 @@ repositories at once. It works just as well with a single repository or a folder
   drops, and you can reconnect from another computer. The server needs no root, no open port
   and no internet access; RepoHive installs a small agent there itself. See
   [docs/remote.md](docs/remote.md).
+- **Start screen** with your workspaces: how many sessions of each wait for you, work or have
+  finished, when it was last opened and, for a remote workspace, its server.
+- **Updates and diagnostics.** RepoHive checks for new signed versions and installs them from
+  Settings › Updates; a ↑ on Settings shows that one is available. Settings › About saves a
+  diagnostic report to attach to a bug report.
 - One window per workspace, colored so you can tell windows apart. English and Czech UI.
 
 ### Screenshots
@@ -71,8 +76,8 @@ repositories at once. It works just as well with a single repository or a folder
 | Git overview | Commits of a repository |
 |---|---|
 | ![Git overview with a diff](docs/screenshots/git-overview.png) | ![Commits with the branch graph](docs/screenshots/commits.png) |
-
-![List of workspaces](docs/screenshots/home.png)
+| **Settings** | **Start screen** |
+| ![Settings with the keyboard shortcuts](docs/screenshots/settings.png) | ![List of workspaces with the states of their sessions](docs/screenshots/home.png) |
 
 The screenshots use `scripts/fake-claude.sh` in place of Claude Code and a made-up workspace;
 `scripts/screenshots.sh` takes them again.
@@ -190,7 +195,8 @@ system, checks its SHA-256 and installs it (`pkexec apt-get install` on Debian/U
 an own update server instead (nginx in Docker, `packaging/update-server`, port 8099, for
 example reachable only through a VPN) or turn updates off.
 When a new version is found, Settings in the top bar (and on the start screen) shows a ↑
-badge, and a desktop notification (once per version, unless notifications are off) leads to
+badge, and a desktop notification (once per version while the app runs, unless notifications
+are off) leads to
 Settings › Updates.
 
 One-time setup of the signing key (the private key stays in `~/.config/repohive-release/`,
