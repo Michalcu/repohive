@@ -234,41 +234,12 @@ impl TerminalView {
             return (false, Request::None);
         };
         let mode = self.mode();
-        // Shift+PageUp/PageDown page through the history, unless the program
-        // shows a full-screen view without one.
-        if modifiers.shift
-            && !modifiers.control
-            && !modifiers.alt
-            && !mode.contains(TermMode::ALT_SCREEN)
-        {
-            let page_up = text == char::from(slint::platform::Key::PageUp).to_string();
-            let page_down = text == char::from(slint::platform::Key::PageDown).to_string();
-            if page_up || page_down {
-                let mut screen = terminal.screen().lock().expect("screen poisoned");
-                screen.scroll_display(if page_up {
-                    Scroll::PageUp
-                } else {
-                    Scroll::PageDown
-                });
-                self.dirty = true;
-                return (true, Request::None);
-            }
-        }
         match input::key_action(text, modifiers, mode) {
             KeyAction::Send(bytes) => {
                 self.scroll_to_bottom();
                 let _ = terminal.write(&bytes);
                 (true, Request::None)
             }
-            KeyAction::Copy => {
-                let text = terminal
-                    .screen()
-                    .lock()
-                    .expect("screen poisoned")
-                    .selection_to_string();
-                (true, text.map(Request::Copy).unwrap_or(Request::None))
-            }
-            KeyAction::Paste => (true, Request::Paste),
             KeyAction::ControlV if terminal.is_mirror() => (true, Request::PasteImage),
             KeyAction::ControlV => {
                 self.scroll_to_bottom();
@@ -277,6 +248,28 @@ impl TerminalView {
             }
             KeyAction::Ignore => (false, Request::None),
         }
+    }
+
+    /// The selected text, if any.
+    pub fn selection_text(&self) -> Option<String> {
+        let terminal = self.terminal.as_ref()?;
+        let screen = terminal.screen().lock().expect("screen poisoned");
+        screen.selection_to_string()
+    }
+
+    /// Pages through the history; false (the key goes to the program) when
+    /// a full-screen program shows a view without history.
+    pub fn scroll_page(&mut self, up: bool) -> bool {
+        let Some(terminal) = self.terminal.clone() else {
+            return false;
+        };
+        if self.mode().contains(TermMode::ALT_SCREEN) {
+            return false;
+        }
+        let mut screen = terminal.screen().lock().expect("screen poisoned");
+        screen.scroll_display(if up { Scroll::PageUp } else { Scroll::PageDown });
+        self.dirty = true;
+        true
     }
 
     /// Searches for text (Ctrl+Shift+F) and shows the newest match.

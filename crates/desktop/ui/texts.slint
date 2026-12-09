@@ -171,6 +171,84 @@ export global Texts {
         return detail;
     }
 
+    // ---- the settings page ----
+
+    public pure function settings-section(id: string) -> string {
+        if id == "general" { return @tr("General"); }
+        if id == "claude" { return @tr("Claude Code"); }
+        if id == "terminal" { return @tr("Terminal"); }
+        if id == "keys" { return @tr("Keyboard"); }
+        if id == "git" { return @tr("Git"); }
+        if id == "updates" { return @tr("Updates"); }
+        if id == "workspace" { return @tr("This workspace"); }
+        if id == "about" { return @tr("About"); }
+        return id;
+    }
+
+    // Names of the settings; the search looks through them and their hints.
+    public pure function setting-label(id: string) -> string {
+        if id == "language" { return @tr("Language"); }
+        if id == "font-size" { return @tr("Text size of the app"); }
+        if id == "notifications" { return @tr("Notifications"); }
+        if id == "command" { return @tr("Session command"); }
+        if id == "extra-args" { return @tr("Extra arguments"); }
+        if id == "terminal-font" { return @tr("Terminal font"); }
+        if id == "terminal-font-size" { return @tr("Text size of terminals"); }
+        if id == "scroll-speed" { return @tr("Mouse wheel speed"); }
+        if id == "shortcuts" { return @tr("Keyboard shortcuts"); }
+        if id == "scan-depth" { return @tr("Repository scan depth"); }
+        if id == "skip-dirs" { return @tr("Folders skipped by the scan"); }
+        if id == "show-ignored" { return @tr("Ignored files"); }
+        if id == "ignored-excludes" { return @tr("Never list ignored files matching"); }
+        if id == "update-source" { return @tr("Updates"); }
+        if id == "update-server" { return @tr("Update server"); }
+        if id == "color" { return @tr("Color"); }
+        if id == "server" { return @tr("Server"); }
+        if id == "about" { return @tr("About"); }
+        if id == "automatic" { return @tr("Automatic"); }
+        return id;
+    }
+
+    public pure function setting-hint(id: string) -> string {
+        if id == "notifications" { return @tr("The number of waiting sessions also shows on the app icon, where the desktop supports it."); }
+        if id == "command" { return @tr("Runs in a login shell, so it may be a wrapper with its own arguments. Applies to sessions started later."); }
+        if id == "extra-args" { return @tr("For example --model opus or --permission-mode acceptEdits."); }
+        if id == "terminal-font" { return @tr("Monospace fonts installed on the system."); }
+        if id == "scroll-speed" { return @tr("Lines per wheel step in programs that handle the mouse."); }
+        if id == "scan-depth" { return @tr("How deep folders are searched for repositories."); }
+        if id == "skip-dirs" { return @tr("Folders with these names are not searched for repositories."); }
+        if id == "show-ignored" { return @tr("Lists files ignored by git that changed in the last 24 hours (build output, generated files). Their content can be shown, so files that may hold secrets are excluded by the patterns below."); }
+        if id == "ignored-excludes" { return @tr("Patterns for file names or paths, for example *.env or *secret*."); }
+        if id == "update-server" { return @tr("Address of a server with signed updates, for example http://server:8099/."); }
+        if id == "color" { return @tr("The color of this workspace in the title bar and the list of workspaces."); }
+        return "";
+    }
+
+    public pure function shortcut-label(id: string) -> string {
+        if id == "switcher" { return @tr("Quick switcher"); }
+        if id == "git" { return @tr("Git overview of this session"); }
+        if id == "changes" { return @tr("Changed files in the panel"); }
+        if id == "shell" { return @tr("Shell terminal: open, move to, hide"); }
+        if id == "previous-session" { return @tr("Previous session"); }
+        if id == "next-session" { return @tr("Next session"); }
+        if id == "new-session" { return @tr("New session"); }
+        if id == "settings" { return @tr("Settings"); }
+        if id == "find" { return @tr("Find in the terminal"); }
+        if id == "copy" { return @tr("Copy"); }
+        if id == "paste" { return @tr("Paste"); }
+        if id == "zoom-in" { return @tr("Larger font"); }
+        if id == "zoom-out" { return @tr("Smaller font"); }
+        if id == "zoom-reset" { return @tr("Default font size"); }
+        if id == "page-up" { return @tr("History: page up"); }
+        if id == "page-down" { return @tr("History: page down"); }
+        return id;
+    }
+
+    public pure function shortcut-group(group: string) -> string {
+        if group == "window" { return @tr("Window"); }
+        return @tr("Terminal");
+    }
+
     // How long a session has been in its status, short: "now", "4 min",
     // "2 h", "3 d".
     public pure function age(minutes: int) -> string {

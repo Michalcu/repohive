@@ -73,6 +73,8 @@ export component ChangeList inherits Rectangle {
     callback folder-toggled(key: string);
     // Esc in the session's panel: back to the terminal.
     callback leave();
+    // A key the list does not use: maybe one of the app's shortcuts.
+    callback shortcut(text: string, control: bool, alt: bool, shift: bool, meta: bool) -> bool;
     property <length> indent: Theme.base * 1.1;
 
     // The keyboard cursor: an index into `rows`, never a group heading.
@@ -140,7 +142,7 @@ export component ChangeList inherits Rectangle {
     keys := FocusScope {
         key-pressed(event) => {
             if event.modifiers.control || event.modifiers.alt || event.modifiers.meta {
-                return reject;
+                return root.shortcut(event.text, event.modifiers.control, event.modifiers.alt, event.modifiers.shift, event.modifiers.meta) ? accept : reject;
             }
             if event.text == Key.UpArrow {
                 root.move(-1);
@@ -165,7 +167,7 @@ export component ChangeList inherits Rectangle {
                 return accept;
             }
             if root.cursor < 0 || root.cursor >= root.rows.length {
-                return reject;
+                return root.shortcut(event.text, event.modifiers.control, event.modifiers.alt, event.modifiers.shift, event.modifiers.meta) ? accept : reject;
             }
             let row = root.rows[root.cursor];
             let folds = row.row-kind == "folder" || (row.row-kind == "repo" && row.change-count > 0);
@@ -187,7 +189,7 @@ export component ChangeList inherits Rectangle {
                 }
                 return accept;
             }
-            return reject;
+            return root.shortcut(event.text, event.modifiers.control, event.modifiers.alt, event.modifiers.shift, event.modifiers.meta) ? accept : reject;
         }
     }
 
@@ -570,7 +572,7 @@ export component GitPage inherits Rectangle {
     callback file-action(action: string, repo: int, file: int);
     // Back to the sessions (Esc).
     callback close();
-    callback open-switcher();
+    callback shortcut(text: string, control: bool, alt: bool, shift: bool, meta: bool) -> bool;
     in-out property <int> cursor: -1;
     property <bool> help;
 
@@ -582,15 +584,7 @@ export component GitPage inherits Rectangle {
                 root.close();
                 return accept;
             }
-            if event.modifiers.control && event.modifiers.shift && (event.text == "g" || event.text == "G" || event.text == "\u{7}") {
-                root.close();
-                return accept;
-            }
-            if event.modifiers.control && event.modifiers.shift && (event.text == "k" || event.text == "K" || event.text == "\u{b}") {
-                root.open-switcher();
-                return accept;
-            }
-            return reject;
+            return root.shortcut(event.text, event.modifiers.control, event.modifiers.alt, event.modifiers.shift, event.modifiers.meta) ? accept : reject;
         }
         VerticalLayout {
             padding: Theme.base * 0.6;
@@ -671,6 +665,9 @@ export component GitPage inherits Rectangle {
                     file-selected(repo, file) => { root.file-selected(repo, file); }
                     file-action(action, repo, file) => { root.file-action(action, repo, file); }
                     repo-toggled(repo) => { root.repo-toggled(repo); }
+                    shortcut(text, control, alt, shift, meta) => {
+                        return root.shortcut(text, control, alt, shift, meta);
+                    }
                 }
                 DiffView {
                     title: root.diff-title;

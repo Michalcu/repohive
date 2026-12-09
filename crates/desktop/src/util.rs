@@ -107,6 +107,8 @@ pub fn mono_font() -> &'static str {
     }
 }
 
+pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+
 pub const SOURCE_URL: &str = "https://github.com/Michalcu/repohive";
 
 /// The files of the newest GitHub release: latest.json, its signature and

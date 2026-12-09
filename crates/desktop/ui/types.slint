@@ -116,20 +116,55 @@ export struct HiddenItem {
 
 export struct SettingsData {
     command: string,
-    extra-args: string,
+    extra-args: [string],
     scan-depth: int,
-    skip-dirs: string,
+    skip-dirs: [string],
     show-ignored: bool,
-    ignored-excludes: string,
+    ignored-excludes: [string],
     scroll-speed: int,
     font-size: int,
     terminal-font-size: int,
+    // Empty: chosen automatically.
     terminal-font: string,
     language: int,
     // 0 GitHub Releases, 1 own server, 2 off.
     update-source: int,
     update-server: string,
     notifications: bool,
+}
+
+// One flag per item of the settings page: which differ from the defaults,
+// or which match the search.
+export struct SettingsFlags {
+    language: bool,
+    font-size: bool,
+    notifications: bool,
+    command: bool,
+    extra-args: bool,
+    terminal-font: bool,
+    terminal-font-size: bool,
+    scroll-speed: bool,
+    shortcuts: bool,
+    scan-depth: bool,
+    skip-dirs: bool,
+    show-ignored: bool,
+    ignored-excludes: bool,
+    update-source: bool,
+    update-server: bool,
+    color: bool,
+    server: bool,
+    about: bool,
+}
+
+// A row of the shortcut table: a heading (empty id, `group` set) or an
+// action with up to two keys.
+export struct ShortcutRow {
+    id: string,
+    group: string,
+    keys: [string],
+    is-default: bool,
+    // A key is one that programs in terminals use too.
+    warning: bool,
 }
 
 export struct WorkspaceCard {

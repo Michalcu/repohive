@@ -13,7 +13,7 @@ use infrastructure::updates::{self, Manifest, UpdateClient, UpdateError};
 use slint::ComponentHandle;
 
 use crate::app::{App, post};
-use crate::{Texts, WorkspaceWindow};
+use crate::{SettingsState, Texts, WorkspaceWindow};
 
 /// Public key that verifies update signatures (made by `release-tool keygen`).
 const PUBLIC_KEY: &str = include_str!("../../../packaging/update-key.pub");
@@ -74,10 +74,30 @@ fn set_status(app: &App, code: &str, detail: &str) {
     for workspace in app.workspaces.borrow().values() {
         show_state(app, workspace.window());
     }
+    if let Some(home) = app.home.borrow().as_ref() {
+        show_settings(
+            app,
+            &home.global::<SettingsState>(),
+            &home.global::<Texts>(),
+        );
+    }
+}
+
+/// The update state on a settings page.
+pub fn show_settings(app: &App, state: &SettingsState<'_>, texts: &Texts<'_>) {
+    let (code, detail) = app.updates.status.borrow().clone();
+    let text = texts.invoke_update_status(code.into(), detail.into());
+    state.set_update_status(text);
+    state.set_update_available(app.updates.available.borrow().is_some());
 }
 
 /// Shows the update state in a workspace window (badge and settings).
 pub fn show_state(app: &App, window: &WorkspaceWindow) {
+    show_settings(
+        app,
+        &window.global::<SettingsState>(),
+        &window.global::<Texts>(),
+    );
     window.set_version(CURRENT_VERSION.into());
     let (code, detail) = app.updates.status.borrow().clone();
     let text = window

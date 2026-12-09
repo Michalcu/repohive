@@ -1,0 +1,710 @@
+// The settings page, shown in workspace windows and on the start screen.
+// Every change is saved at once; changed items offer their default back.
+
+import { Button, LineEdit, ComboBox, SpinBox, Switch, Slider, ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Texts } from "texts.slint";
+import { SettingsData, SettingsFlags, ShortcutRow } from "types.slint";
+import { Muted, ToolButton } from "widgets.slint";
+
+// What the page shows and what it reports; one per window, filled by Rust.
+export global SettingsState {
+    in-out property <SettingsData> data;
+    // Items that differ from their defaults.
+    in property <SettingsFlags> modified;
+    // Items that match the search (all while there is none).
+    in property <SettingsFlags> shown;
+    in-out property <string> section: "general";
+    in-out property <string> search;
+    // "Automatic" first, then the monospace families of the system.
+    in property <[string]> fonts;
+    in-out property <int> font-index;
+    in property <[ShortcutRow]> shortcuts;
+    // The key being recorded: action id and slot; empty when none.
+    in-out property <string> capture-id;
+    in-out property <int> capture-slot;
+    // Why the last recorded key was not taken: "not-allowed", or a chord
+    // that another action (`conflict-with`) has.
+    in-out property <string> capture-error;
+    in property <string> conflict-chord;
+    in property <string> conflict-with;
+    // The key that waits for the answer to a conflict.
+    in property <string> pending-id;
+    in property <int> pending-slot;
+    // A workspace window: its color and, when remote, its server.
+    in property <bool> in-workspace;
+    in property <[color]> colors;
+    in property <int> color-index: -1;
+    in property <string> remote-host;
+    in property <string> version;
+    in property <string> update-status;
+    in property <bool> update-available;
+
+    callback edited();
+    callback reset(item: string);
+    callback list-add(list: string, text: string);
+    callback list-remove(list: string, index: int);
+    callback searched(text: string);
+    callback capture-key(text: string, control: bool, alt: bool, shift: bool, meta: bool);
+    callback capture-cancel();
+    callback clear-key(id: string, slot: int);
+    callback conflict-answer(replace: bool);
+    callback reset-shortcuts();
+    callback set-color(index: int);
+    callback check-updates();
+    callback install-update();
+    callback open-source();
+    callback open-licenses();
+    callback stop-agent();
+    callback close();
+    // A key the page does not use: maybe one of the app's shortcuts.
+    callback shortcut(text: string, control: bool, alt: bool, shift: bool, meta: bool) -> bool;
+}
+
+// A setting: its name and hint on the left, the control on the right, and
+// "Default" while it differs from the default.
+component Item inherits HorizontalLayout {
+    in property <string> id;
+    in property <bool> modified;
+    in property <string> hint: Texts.setting-hint(root.id);
+    spacing: Theme.base * 1.5;
+    padding-top: Theme.base * 0.6;
+    padding-bottom: Theme.base * 0.6;
+    VerticalLayout {
+        width: Theme.base * 16;
+        alignment: start;
+        spacing: 3px;
+        Text {
+            text: Texts.setting-label(root.id);
+            color: Theme.text;
+            font-weight: 600;
+            wrap: word-wrap;
+        }
+        if root.hint != "": Muted {
+            text: root.hint;
+            wrap: word-wrap;
+        }
+        if root.modified: HorizontalLayout {
+            alignment: start;
+            ToolButton {
+                text: @tr("Default");
+                tooltip: @tr("Back to the default value");
+                clicked => { SettingsState.reset(root.id); }
+            }
+        }
+    }
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: start;
+        spacing: Theme.base * 0.4;
+        @children
+    }
+}
+
+component SectionTitle inherits Text {
+    in property <string> id;
+    text: Texts.settings-section(root.id);
+    color: Theme.text;
+    font-size: Theme.base * 1.25;
+    font-weight: 600;
+}
+
+// Short texts as tags in a grid, each with ✕, and a field to add one.
+component TagList inherits VerticalLayout {
+    in property <string> list;
+    in property <[string]> items;
+    in property <string> placeholder;
+    property <length> cell-height: Theme.base * 1.9;
+    property <int> columns: max(1, floor(grid.width / (Theme.base * 10)));
+    spacing: Theme.base * 0.4;
+    grid := Rectangle {
+        height: ceil(root.items.length / root.columns) * root.cell-height;
+        for item[index] in root.items: Rectangle {
+            x: mod(index, root.columns) * (grid.width / root.columns);
+            y: floor(index / root.columns) * root.cell-height;
+            width: grid.width / root.columns - Theme.base * 0.3;
+            height: root.cell-height - Theme.base * 0.3;
+            border-radius: Theme.radius;
+            background: Theme.surface-hover;
+            HorizontalLayout {
+                padding-left: Theme.base * 0.5;
+                padding-right: Theme.base * 0.2;
+                Text {
+                    text: item;
+                    color: Theme.text;
+                    font-family: Theme.mono-font;
+                    font-size: Theme.font-size-small;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                Rectangle {
+                    width: Theme.base * 1.3;
+                    remove-touch := TouchArea {
+                        clicked => { SettingsState.list-remove(root.list, index); }
+                    }
+                    Text {
+                        text: "✕";
+                        color: remove-touch.has-hover ? Theme.danger : Theme.text-muted;
+                        font-size: Theme.font-size-small;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: Theme.base * 0.4;
+        field := LineEdit {
+            horizontal-stretch: 1;
+            placeholder-text: root.placeholder;
+            accepted(text) => {
+                if text != "" {
+                    SettingsState.list-add(root.list, text);
+                    self.text = "";
+                }
+            }
+        }
+        Button {
+            text: @tr("Add");
+            enabled: field.text != "";
+            clicked => {
+                SettingsState.list-add(root.list, field.text);
+                field.text = "";
+            }
+        }
+    }
+}
+
+// A key of the shortcut table: shows the chord, records a new one when
+// clicked.
+component KeyChip inherits Rectangle {
+    in property <string> id;
+    in property <int> slot;
+    in property <string> chord;
+    property <bool> recording: SettingsState.capture-id == root.id && SettingsState.capture-slot == root.slot;
+    callback record();
+    height: Theme.base * 1.8;
+    width: max(Theme.base * 9, label.preferred-width + Theme.base * 1.2);
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: root.recording ? Theme.accent : Theme.border;
+    background: root.recording ? Theme.accent-muted : touch.has-hover ? Theme.surface-hover : Theme.surface;
+    label := Text {
+        text: root.recording ? @tr("Press keys…") : root.chord == "" ? "+" : root.chord;
+        color: root.chord == "" && !root.recording ? Theme.text-muted : Theme.text;
+        font-family: root.chord == "" || root.recording ? "" : Theme.mono-font;
+        font-size: Theme.font-size-small;
+    }
+    touch := TouchArea {
+        clicked => { root.record(); }
+    }
+}
+
+export component SettingsPage inherits Rectangle {
+    // On the start screen: a way back to the list of workspaces.
+    in property <bool> show-back;
+    background: Theme.background;
+
+    property <bool> searching: SettingsState.search != "";
+    // Whether a section is on the page: the chosen one, or any with a match.
+    pure function section-shown(id: string) -> bool {
+        if !root.searching {
+            return SettingsState.section == id;
+        }
+        if id == "general" { return SettingsState.shown.language || SettingsState.shown.font-size || SettingsState.shown.notifications; }
+        if id == "claude" { return SettingsState.shown.command || SettingsState.shown.extra-args; }
+        if id == "terminal" { return SettingsState.shown.terminal-font || SettingsState.shown.terminal-font-size || SettingsState.shown.scroll-speed; }
+        if id == "keys" { return SettingsState.shown.shortcuts; }
+        if id == "git" { return SettingsState.shown.scan-depth || SettingsState.shown.skip-dirs || SettingsState.shown.show-ignored || SettingsState.shown.ignored-excludes; }
+        if id == "updates" { return SettingsState.shown.update-source || SettingsState.shown.update-server; }
+        if id == "workspace" { return SettingsState.in-workspace && (SettingsState.shown.color || SettingsState.shown.server); }
+        return SettingsState.shown.about;
+    }
+
+    function start-capture(id: string, slot: int) {
+        SettingsState.capture-id = id;
+        SettingsState.capture-slot = slot;
+        capture.focus();
+    }
+
+    init => { keys.focus(); }
+
+    // Records a key for the shortcut table; Esc cancels, Backspace removes.
+    capture := FocusScope {
+        key-pressed(event) => {
+            if SettingsState.capture-id == "" {
+                return reject;
+            }
+            if !event.modifiers.control && !event.modifiers.alt && !event.modifiers.shift && !event.modifiers.meta {
+                if event.text == Key.Escape {
+                    SettingsState.capture-cancel();
+                    keys.focus();
+                    return accept;
+                }
+                if event.text == Key.Backspace || event.text == Key.Delete {
+                    SettingsState.clear-key(SettingsState.capture-id, SettingsState.capture-slot);
+                    keys.focus();
+                    return accept;
+                }
+            }
+            SettingsState.capture-key(event.text, event.modifiers.control, event.modifiers.alt, event.modifiers.shift, event.modifiers.meta);
+            if SettingsState.capture-id == "" {
+                keys.focus();
+            }
+            return accept;
+        }
+        focus-lost => {
+            if SettingsState.capture-id != "" {
+                SettingsState.capture-cancel();
+            }
+        }
+    }
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                if SettingsState.search != "" {
+                    SettingsState.search = "";
+                    SettingsState.searched("");
+                } else {
+                    SettingsState.close();
+                }
+                return accept;
+            }
+            return SettingsState.shortcut(event.text, event.modifiers.control, event.modifiers.alt, event.modifiers.shift, event.modifiers.meta) ? accept : reject;
+        }
+
+        HorizontalLayout {
+            // The list of sections and the search.
+            Rectangle {
+                width: Theme.base * 15;
+                background: Theme.surface-alt;
+                VerticalLayout {
+                    padding: Theme.base * 0.7;
+                    spacing: Theme.base * 0.25;
+                    if root.show-back: HorizontalLayout {
+                        alignment: start;
+                        padding-bottom: Theme.base * 0.4;
+                        ToolButton {
+                            text: @tr("← Back");
+                            clicked => { SettingsState.close(); }
+                        }
+                    }
+                    Text {
+                        text: @tr("Settings");
+                        color: Theme.text;
+                        font-size: Theme.base * 1.15;
+                        font-weight: 600;
+                    }
+                    LineEdit {
+                        placeholder-text: @tr("Search settings");
+                        text <=> SettingsState.search;
+                        edited(text) => { SettingsState.searched(text); }
+                    }
+                    Rectangle { height: Theme.base * 0.3; }
+                    for id in SettingsState.in-workspace ? ["general", "claude", "terminal", "keys", "git", "updates", "workspace", "about"] : ["general", "claude", "terminal", "keys", "git", "updates", "about"]: Rectangle {
+                        height: Theme.base * 2;
+                        border-radius: Theme.radius;
+                        property <bool> current: !root.searching && SettingsState.section == id;
+                        background: self.current ? Theme.accent-muted : nav-touch.has-hover ? Theme.surface-hover : transparent;
+                        opacity: root.searching && !root.section-shown(id) ? 0.4 : 1;
+                        if self.current: Rectangle {
+                            x: 0;
+                            width: 3px;
+                            background: Theme.accent;
+                        }
+                        Text {
+                            x: Theme.base * 0.7;
+                            text: Texts.settings-section(id);
+                            color: parent.current ? Theme.text : Theme.text-muted;
+                            vertical-alignment: center;
+                            height: parent.height;
+                        }
+                        nav-touch := TouchArea {
+                            clicked => {
+                                SettingsState.section = id;
+                                SettingsState.search = "";
+                                SettingsState.capture-error = "";
+                                SettingsState.searched("");
+                                keys.focus();
+                            }
+                        }
+                    }
+                    Rectangle { }
+                }
+            }
+            Rectangle {
+                width: 1px;
+                background: Theme.border;
+            }
+
+            ScrollView {
+                VerticalLayout {
+                    padding: Theme.base * 1.5;
+                    padding-right: Theme.base * 2.5;
+                    spacing: Theme.base * 0.2;
+                    alignment: start;
+                    max-width: Theme.base * 62;
+
+                    if root.searching && !root.section-shown("general") && !root.section-shown("claude") && !root.section-shown("terminal") && !root.section-shown("keys") && !root.section-shown("git") && !root.section-shown("updates") && !root.section-shown("workspace") && !root.section-shown("about"): Muted {
+                        text: @tr("No setting matches the search.");
+                    }
+
+                    // ---- General ----
+                    if root.section-shown("general"): SectionTitle { id: "general"; }
+                    if root.section-shown("general") && SettingsState.shown.language: Item {
+                        id: "language";
+                        modified: SettingsState.modified.language;
+                        ComboBox {
+                            model: [@tr("System"), "English", "Čeština"];
+                            current-index <=> SettingsState.data.language;
+                            selected => { SettingsState.edited(); }
+                        }
+                    }
+                    if root.section-shown("general") && SettingsState.shown.font-size: Item {
+                        id: "font-size";
+                        modified: SettingsState.modified.font-size;
+                        SpinBox {
+                            minimum: 10;
+                            maximum: 24;
+                            value <=> SettingsState.data.font-size;
+                            edited => { SettingsState.edited(); }
+                        }
+                    }
+                    if root.section-shown("general") && SettingsState.shown.notifications: Item {
+                        id: "notifications";
+                        modified: SettingsState.modified.notifications;
+                        Switch {
+                            text: @tr("Notify when a session finishes or waits for you");
+                            checked <=> SettingsState.data.notifications;
+                            toggled => { SettingsState.edited(); }
+                        }
+                    }
+
+                    // ---- Claude Code ----
+                    if root.section-shown("claude"): SectionTitle { id: "claude"; }
+                    if root.section-shown("claude") && SettingsState.shown.command: Item {
+                        id: "command";
+                        modified: SettingsState.modified.command;
+                        LineEdit {
+                            text <=> SettingsState.data.command;
+                            font-family: Theme.mono-font;
+                            edited => { SettingsState.edited(); }
+                        }
+                    }
+                    if root.section-shown("claude") && SettingsState.shown.extra-args: Item {
+                        id: "extra-args";
+                        modified: SettingsState.modified.extra-args;
+                        TagList {
+                            list: "extra-args";
+                            items: SettingsState.data.extra-args;
+                            placeholder: "--model opus";
+                        }
+                    }
+
+                    // ---- Terminal ----
+                    if root.section-shown("terminal"): SectionTitle { id: "terminal"; }
+                    if root.section-shown("terminal") && SettingsState.shown.terminal-font: Item {
+                        id: "terminal-font";
+                        modified: SettingsState.modified.terminal-font;
+                        ComboBox {
+                            model: SettingsState.fonts;
+                            current-index <=> SettingsState.font-index;
+                            selected(value) => {
+                                SettingsState.data.terminal-font = self.current-index == 0 ? "" : value;
+                                SettingsState.edited();
+                            }
+                        }
+                    }
+                    if root.section-shown("terminal") && SettingsState.shown.terminal-font-size: Item {
+                        id: "terminal-font-size";
+                        modified: SettingsState.modified.terminal-font-size;
+                        SpinBox {
+                            minimum: 10;
+                            maximum: 24;
+                            value <=> SettingsState.data.terminal-font-size;
+                            edited => { SettingsState.edited(); }
+                        }
+                    }
+                    if root.section-shown("terminal") && SettingsState.shown.scroll-speed: Item {
+                        id: "scroll-speed";
+                        modified: SettingsState.modified.scroll-speed;
+                        HorizontalLayout {
+                            spacing: Theme.base * 0.6;
+                            Slider {
+                                minimum: 1;
+                                maximum: 10;
+                                step: 1;
+                                value: SettingsState.data.scroll-speed;
+                                changed(value) => {
+                                    SettingsState.data.scroll-speed = round(value);
+                                    SettingsState.edited();
+                                }
+                            }
+                            Text {
+                                width: Theme.base * 2;
+                                text: SettingsState.data.scroll-speed;
+                                color: Theme.text;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                    if root.section-shown("terminal") && !root.searching: Rectangle {
+                        height: preview.preferred-height + Theme.base * 1.2;
+                        border-radius: Theme.radius;
+                        background: Theme.terminal-background;
+                        preview := VerticalLayout {
+                            padding: Theme.base * 0.6;
+                            for line in ["> Add rate limiting to the login endpoint", "● Update(services/api/src/login.rs)", "  ⎿  Added 12 lines, removed 3 lines", "✻ Working… (12s · esc to interrupt)"]: Text {
+                                text: line;
+                                color: Theme.text;
+                                font-family: SettingsState.data.terminal-font == "" ? Theme.mono-font : SettingsState.data.terminal-font;
+                                font-size: SettingsState.data.terminal-font-size * 1px;
+                            }
+                        }
+                    }
+
+                    // ---- Keyboard ----
+                    if root.section-shown("keys"): SectionTitle { id: "keys"; }
+                    if root.section-shown("keys"): HorizontalLayout {
+                        spacing: Theme.base;
+                        padding-top: Theme.base * 0.4;
+                        Muted {
+                            text: @tr("Click a key to record another one; Backspace removes it, Esc cancels. A shortcut needs Ctrl, Alt or Super (F1–F12 work alone).");
+                            wrap: word-wrap;
+                            horizontal-stretch: 1;
+                        }
+                        if SettingsState.modified.shortcuts: Button {
+                            text: @tr("Restore all defaults");
+                            clicked => { SettingsState.reset-shortcuts(); }
+                        }
+                    }
+                    if root.section-shown("keys") && SettingsState.capture-error != "": Rectangle {
+                        height: error-row.preferred-height + Theme.base * 0.8;
+                        border-radius: Theme.radius;
+                        background: Theme.warning.with-alpha(0.12);
+                        error-row := HorizontalLayout {
+                            padding: Theme.base * 0.4;
+                            padding-left: Theme.base * 0.7;
+                            spacing: Theme.base * 0.5;
+                            Text {
+                                text: SettingsState.capture-error == "not-allowed" ? @tr("{} is no shortcut: it needs Ctrl, Alt or Super, so that typing keeps working.", SettingsState.conflict-chord) : @tr("{} is already used by “{}”.", SettingsState.conflict-chord, Texts.shortcut-label(SettingsState.conflict-with));
+                                color: Theme.text;
+                                wrap: word-wrap;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                            if SettingsState.capture-error == "conflict": Button {
+                                text: @tr("Use it here");
+                                clicked => { SettingsState.conflict-answer(true); }
+                            }
+                            Button {
+                                text: SettingsState.capture-error == "conflict" ? @tr("Keep it there") : @tr("OK");
+                                clicked => { SettingsState.conflict-answer(false); }
+                            }
+                        }
+                    }
+                    if root.section-shown("keys"): VerticalLayout {
+                        for row in SettingsState.shortcuts: VerticalLayout {
+                            if row.id == "": Text {
+                                text: Texts.shortcut-group(row.group);
+                                color: Theme.text-muted;
+                                font-size: Theme.font-size-small;
+                                font-weight: 700;
+                                height: Theme.base * 2.4;
+                                vertical-alignment: bottom;
+                            }
+                            if row.id != "": HorizontalLayout {
+                                spacing: Theme.base * 0.5;
+                                padding-top: 3px;
+                                padding-bottom: 3px;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    Text {
+                                        text: Texts.shortcut-label(row.id);
+                                        color: Theme.text;
+                                        overflow: elide;
+                                    }
+                                    if row.warning: Text {
+                                        text: @tr("Programs in the terminal (Claude Code, shells) no longer get this key.");
+                                        color: Theme.warning;
+                                        font-size: Theme.font-size-small;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                                KeyChip {
+                                    id: row.id;
+                                    slot: 0;
+                                    chord: row.keys.length > 0 ? row.keys[0] : "";
+                                    record => { root.start-capture(row.id, 0); }
+                                }
+                                if row.keys.length > 0: KeyChip {
+                                    id: row.id;
+                                    slot: 1;
+                                    chord: row.keys.length > 1 ? row.keys[1] : "";
+                                    record => { root.start-capture(row.id, 1); }
+                                }
+                                Rectangle {
+                                    width: Theme.base * 5.5;
+                                    if !row.is-default: ToolButton {
+                                        x: 0;
+                                        y: (parent.height - self.height) / 2;
+                                        text: @tr("Default");
+                                        clicked => { SettingsState.reset("shortcut:" + row.id); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if root.section-shown("keys") && !root.searching: Muted {
+                        text: @tr("Fixed keys: ↑ ↓ Enter F2 Delete Alt+↑ ↓ in the session tree; arrows, ← → and Enter in lists of changed files; Esc closes dialogs and pages; Enter or Shift+Enter in the terminal search.");
+                        wrap: word-wrap;
+                    }
+
+                    // ---- Git ----
+                    if root.section-shown("git"): SectionTitle { id: "git"; }
+                    if root.section-shown("git") && SettingsState.shown.scan-depth: Item {
+                        id: "scan-depth";
+                        modified: SettingsState.modified.scan-depth;
+                        SpinBox {
+                            minimum: 1;
+                            maximum: 20;
+                            value <=> SettingsState.data.scan-depth;
+                            edited => { SettingsState.edited(); }
+                        }
+                    }
+                    if root.section-shown("git") && SettingsState.shown.skip-dirs: Item {
+                        id: "skip-dirs";
+                        modified: SettingsState.modified.skip-dirs;
+                        TagList {
+                            list: "skip-dirs";
+                            items: SettingsState.data.skip-dirs;
+                            placeholder: "node_modules";
+                        }
+                    }
+                    if root.section-shown("git") && SettingsState.shown.show-ignored: Item {
+                        id: "show-ignored";
+                        modified: SettingsState.modified.show-ignored;
+                        Switch {
+                            text: @tr("Show recently changed ignored files");
+                            checked <=> SettingsState.data.show-ignored;
+                            toggled => { SettingsState.edited(); }
+                        }
+                    }
+                    if root.section-shown("git") && SettingsState.shown.ignored-excludes: Item {
+                        id: "ignored-excludes";
+                        modified: SettingsState.modified.ignored-excludes;
+                        TagList {
+                            list: "ignored-excludes";
+                            items: SettingsState.data.ignored-excludes;
+                            placeholder: "*.secret";
+                        }
+                    }
+
+                    // ---- Updates ----
+                    if root.section-shown("updates"): SectionTitle { id: "updates"; }
+                    if root.section-shown("updates") && SettingsState.shown.update-source: Item {
+                        id: "update-source";
+                        modified: SettingsState.modified.update-source;
+                        hint: SettingsState.data.update-source == 0 ? @tr("Checks the signed releases of the project on GitHub at start and twice a day.") : SettingsState.data.update-source == 1 ? @tr("Checks your own server with signed updates at start and twice a day.") : @tr("The app does not look for updates.");
+                        ComboBox {
+                            model: [@tr("GitHub Releases"), @tr("Own server"), @tr("Off")];
+                            current-index <=> SettingsState.data.update-source;
+                            selected => { SettingsState.edited(); }
+                        }
+                        Text {
+                            text: @tr("Version {}", SettingsState.version) + (SettingsState.update-status != "" ? "  ·  " + SettingsState.update-status : "");
+                            color: Theme.text-muted;
+                            font-size: Theme.font-size-small;
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            spacing: Theme.base * 0.5;
+                            Button {
+                                text: @tr("Check now");
+                                enabled: SettingsState.data.update-source != 2;
+                                clicked => { SettingsState.check-updates(); }
+                            }
+                            if SettingsState.update-available: Button {
+                                text: @tr("Install update");
+                                primary: true;
+                                clicked => { SettingsState.install-update(); }
+                            }
+                        }
+                    }
+                    if root.section-shown("updates") && SettingsState.shown.update-server && SettingsState.data.update-source == 1: Item {
+                        id: "update-server";
+                        modified: SettingsState.modified.update-server;
+                        LineEdit {
+                            text <=> SettingsState.data.update-server;
+                            placeholder-text: "http://server:8099/";
+                            edited => { SettingsState.edited(); }
+                        }
+                    }
+
+                    // ---- This workspace ----
+                    if root.section-shown("workspace"): SectionTitle { id: "workspace"; }
+                    if root.section-shown("workspace") && SettingsState.shown.color: Item {
+                        id: "color";
+                        modified: false;
+                        HorizontalLayout {
+                            alignment: start;
+                            spacing: Theme.base * 0.4;
+                            for tint[index] in SettingsState.colors: Rectangle {
+                                width: Theme.base * 1.8;
+                                height: self.width;
+                                border-radius: self.width / 2;
+                                background: tint;
+                                border-width: index == SettingsState.color-index ? 2px : 0px;
+                                border-color: Theme.text;
+                                TouchArea {
+                                    clicked => { SettingsState.set-color(index); }
+                                }
+                            }
+                        }
+                    }
+                    if root.section-shown("workspace") && SettingsState.shown.server && SettingsState.remote-host != "": Item {
+                        id: "server";
+                        modified: false;
+                        hint: @tr("The sessions of this workspace run on {} and keep running when RepoHive closes or the connection drops.", SettingsState.remote-host);
+                        HorizontalLayout {
+                            alignment: start;
+                            Button {
+                                text: @tr("Stop the agent on {}…", SettingsState.remote-host);
+                                clicked => { SettingsState.stop-agent(); }
+                            }
+                        }
+                    }
+
+                    // ---- About ----
+                    if root.section-shown("about"): SectionTitle { id: "about"; }
+                    if root.section-shown("about"): VerticalLayout {
+                        spacing: Theme.base * 0.5;
+                        padding-top: Theme.base * 0.6;
+                        Text {
+                            text: @tr("RepoHive {} · MIT license · not affiliated with Anthropic", SettingsState.version);
+                            color: Theme.text;
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            spacing: Theme.base * 0.5;
+                            ToolButton {
+                                text: @tr("Source code");
+                                clicked => { SettingsState.open-source(); }
+                            }
+                            ToolButton {
+                                text: @tr("Third-party licenses");
+                                clicked => { SettingsState.open-licenses(); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

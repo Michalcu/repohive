@@ -188,6 +188,8 @@ export component TerminalArea inherits Rectangle {
 // actions, and the terminal of the chosen one.
 export component ShellPanel inherits Rectangle {
     in property <string> label;
+    // The shortcut that shows and hides the panel; empty when none.
+    in property <string> shortcut;
     in property <[ShellTab]> tabs;
     in property <int> active-tab;
     // Empty while the chosen shell runs; otherwise how it ended.
@@ -303,7 +305,7 @@ export component ShellPanel inherits Rectangle {
                 ToolButton {
                     y: (parent.height - self.height) / 2;
                     text: @tr("Hide");
-                    tooltip: @tr("Hides the terminal; the shells keep running (Ctrl+Shift+T).");
+                    tooltip: @tr("Hides the terminal; the shells keep running.") + (root.shortcut != "" ? " (" + root.shortcut + ")" : "");
                     clicked => { root.hide(); }
                 }
             }

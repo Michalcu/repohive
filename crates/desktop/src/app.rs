@@ -45,6 +45,8 @@ pub struct App {
     timers: RefCell<Vec<slint::Timer>>,
     pub updates: crate::updates_ui::UpdateState,
     pub remotes: RefCell<crate::remote::Remotes>,
+    /// The keyboard shortcuts, from `config.shortcuts`.
+    pub keymap: RefCell<crate::keymap::Keymap>,
 }
 
 impl App {
@@ -57,8 +59,10 @@ impl App {
             Arc::new(|event: HookEvent| post(move |app| app.on_hook(event))),
             Arc::new(|report: StatusReport| post(move |app| app.on_status(report))),
         )?;
+        let keymap = crate::keymap::Keymap::new(&config.shortcuts);
         let app = Rc::new(Self {
             paths,
+            keymap: RefCell::new(keymap),
             config: RefCell::new(config),
             hooks,
             transcripts: Arc::new(TranscriptIndex::new()),
@@ -388,24 +392,56 @@ impl App {
         home.on_set_color({
             let weak_app = weak_app.clone();
             move |id, index| {
-                let Some(app) = weak_app.upgrade() else {
-                    return;
-                };
-                let Some(color) = COLORS.get(index as usize) else {
-                    return;
-                };
-                for known in app.config.borrow_mut().workspaces.iter_mut() {
-                    if workspace_id(&known.path) == id.as_str() {
-                        known.color = Some(color.to_string());
-                    }
-                }
-                app.save_config();
-                app.refresh_home();
-                if let Some(workspace) = app.workspaces.borrow().get(id.as_str()) {
-                    workspace.apply_appearance();
+                if let Some(app) = weak_app.upgrade() {
+                    app.set_workspace_color(&id, index.max(0) as usize);
                 }
             }
         });
+        home.on_open_settings({
+            let weak_app = weak_app.clone();
+            move || {
+                if let Some(app) = weak_app.upgrade()
+                    && let Some(home) = app.home.borrow().as_ref()
+                {
+                    home.set_settings_visible(true);
+                }
+                if let Some(app) = weak_app.upgrade() {
+                    crate::settings_page::open(&app, &crate::settings_page::Page::Home);
+                }
+            }
+        });
+        let close_settings = {
+            let weak_app = weak_app.clone();
+            move || {
+                if let Some(app) = weak_app.upgrade()
+                    && let Some(home) = app.home.borrow().as_ref()
+                {
+                    home.set_settings_visible(false);
+                }
+            }
+        };
+        let close_by_key = close_settings.clone();
+        let keys_app = weak_app.clone();
+        crate::settings_page::wire(
+            &home.global::<crate::SettingsState>(),
+            weak_app.clone(),
+            crate::settings_page::Page::Home,
+            crate::settings_page::Hooks {
+                close: Box::new(close_settings),
+                shortcut: Box::new(move |text, modifiers| {
+                    let action = keys_app
+                        .upgrade()
+                        .and_then(|app| app.keymap.borrow().of_event(text, modifiers));
+                    let settings = action == Some(crate::keymap::Action::Settings);
+                    if settings {
+                        close_by_key();
+                    }
+                    settings
+                }),
+                set_color: Box::new(|_| {}),
+                stop_agent: Box::new(|| {}),
+            },
+        );
         home.window().on_close_requested({
             let weak_app = weak_app.clone();
             move || {
@@ -517,6 +553,13 @@ impl App {
 
     /// Applies changed settings to every window.
     pub fn settings_changed(self: &Rc<Self>) {
+        self.settings_changed_from(None);
+    }
+
+    /// Applies changed settings; the settings page `origin` keeps the
+    /// values in its fields, as the user may still be typing there.
+    pub fn settings_changed_from(self: &Rc<Self>, origin: Option<&crate::settings_page::Page>) {
+        *self.keymap.borrow_mut() = crate::keymap::Keymap::new(&self.config.borrow().shortcuts);
         self.apply_language();
         let workspaces: Vec<Rc<Workspace>> = self.workspaces.borrow().values().cloned().collect();
         for workspace in workspaces {
@@ -525,6 +568,26 @@ impl App {
         }
         self.refresh_home();
         crate::updates_ui::settings_changed(self);
+        crate::settings_page::refresh_all(self, origin);
+    }
+
+    /// Gives a workspace one of the colors of `COLORS`.
+    pub fn set_workspace_color(self: &Rc<Self>, id: &str, index: usize) {
+        let Some(color) = COLORS.get(index) else {
+            return;
+        };
+        for known in self.config.borrow_mut().workspaces.iter_mut() {
+            if workspace_id(&known.path) == id {
+                known.color = Some(color.to_string());
+            }
+        }
+        self.save_config();
+        self.refresh_home();
+        let workspace = self.workspaces.borrow().get(id).cloned();
+        if let Some(workspace) = workspace {
+            workspace.apply_appearance();
+        }
+        crate::settings_page::refresh_all(self, None);
     }
 
     /// The color of a workspace path.

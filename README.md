@@ -36,6 +36,10 @@ repositories at once. It works just as well with a single repository or a folder
   and Windows the window button also asks for attention. Can be turned off in Settings.
 - **Quick switcher.** Ctrl+Shift+K lists the sessions of every open workspace, those waiting
   for you first; type part of a name and press Enter to go there.
+- **Settings as a page** of the window (Ctrl+, or the Settings button, also on the start
+  screen): sections with a search, every change saved at once and a Default button next to
+  everything that differs from it. Every shortcut below marked as configurable can get other
+  keys (up to two per action) or none.
 - **Windows remember their size** per workspace. Closing a window while local sessions still
   work asks first.
 - **Hidden sessions.** Conversations of the workspace that are not in the tree, including
@@ -122,24 +126,29 @@ prompt, `edit <path>` to simulate an edit and `exit` to end it.
 | F2 | session tree | rename |
 | Delete | session tree | remove (asks while it runs) |
 | Alt+↑ / Alt+↓ | session tree | move |
-| Ctrl+Shift+↑ / ↓ | terminal | previous / next session |
-| Ctrl+Shift+C / V | terminal | copy / paste |
-| Ctrl+Shift+G | terminal | git overview filtered to this session |
-| Ctrl+Shift+E | terminal | move the keyboard to the session's changed files |
-| Ctrl+Shift+K | anywhere | quick switcher: go to a session in any open workspace |
-| Ctrl+Shift+F | terminal | find in the output (Enter older, Shift+Enter newer, Esc close) |
-| Shift+PageUp / PageDown | terminal | page through the history |
-| Ctrl+= / Ctrl+− / Ctrl+0, Ctrl+wheel | terminal | font size: larger, smaller, default |
+| Ctrl+Shift+↑ / ↓ \* | anywhere | previous / next session |
+| Ctrl+Shift+N \* | anywhere | new session |
+| Ctrl+, \* | anywhere | settings (again: back) |
+| Ctrl+Shift+C / V \* | terminal | copy / paste |
+| Ctrl+Shift+G \* | anywhere | git overview filtered to this session (again: back) |
+| Ctrl+Shift+E \* | anywhere | move the keyboard to the session's changed files |
+| Ctrl+Shift+K \* | anywhere | quick switcher: go to a session in any open workspace |
+| Ctrl+Shift+F \* | terminal | find in the output (Enter older, Shift+Enter newer, Esc close) |
+| Shift+PageUp / PageDown \* | terminal | page through the history |
+| Ctrl+= / Ctrl+− / Ctrl+0 \*, Ctrl+wheel | anywhere | font size: larger, smaller, default |
 | ↑ / ↓, ← / →, Enter | changed files | move, fold or unfold, open (on the git overview the diff follows) |
 | Esc | changed files in the panel | back to the terminal |
 | Esc | dialog | close it |
-| Esc or Ctrl+Shift+G | git overview | back to the sessions |
+| Esc | git overview, settings | back to the sessions |
 | Shift+Enter | terminal | new line in the Claude Code prompt |
-| Ctrl+Shift+T or Ctrl+` | anywhere | open the shell terminal, move to it, or hide it |
+| Ctrl+Shift+T or Ctrl+` \* | anywhere | open the shell terminal, move to it, or hide it |
 | ↑ / ↓ | shell splitter | resize the shell terminal |
 | click | terminal | open a link (plain addresses and OSC 8 links) |
 
-Ctrl+C always goes to the terminal.
+\* Configurable in Settings › Keyboard; the configuration stores only the keys that differ
+from these defaults. A shortcut needs Ctrl, Alt or Super (F1–F12 also work alone), and the
+page warns when a key would be taken from programs in the terminal. Ctrl+C always goes to the
+terminal.
 
 ## Development
 

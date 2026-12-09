@@ -23,8 +23,6 @@ impl Modifiers {
 #[derive(Debug, PartialEq, Eq)]
 pub enum KeyAction {
     Send(Vec<u8>),
-    Copy,
-    Paste,
     /// Ctrl+V: Claude Code pastes an image from the clipboard with it.
     ControlV,
     /// Not handled by the terminal (left to the app, e.g. shortcuts).
@@ -82,13 +80,6 @@ fn special(text: &str) -> Option<Key> {
 pub fn key_action(text: &str, modifiers: Modifiers, mode: TermMode) -> KeyAction {
     if text.is_empty() {
         return KeyAction::Ignore;
-    }
-    if modifiers.control && modifiers.shift {
-        match text.to_ascii_lowercase().as_str() {
-            "c" | "\u{3}" => return KeyAction::Copy,
-            "v" | "\u{16}" => return KeyAction::Paste,
-            _ => {}
-        }
     }
     if modifiers.control
         && !modifiers.shift
@@ -321,23 +312,6 @@ mod tests {
             ..control
         };
         assert_ne!(key_action("v", alt, none), KeyAction::ControlV);
-    }
-
-    #[test]
-    fn control_shift_c_and_v_use_the_clipboard() {
-        let modifiers = Modifiers {
-            control: true,
-            shift: true,
-            ..Default::default()
-        };
-        assert_eq!(
-            key_action("C", modifiers, TermMode::empty()),
-            KeyAction::Copy
-        );
-        assert_eq!(
-            key_action("V", modifiers, TermMode::empty()),
-            KeyAction::Paste
-        );
     }
 
     #[test]

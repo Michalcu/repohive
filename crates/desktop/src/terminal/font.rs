@@ -52,6 +52,18 @@ pub fn preload() {
     });
 }
 
+/// Monospace families installed on the system, sorted by name.
+pub fn monospace_families() -> Vec<String> {
+    let mut families: Vec<String> = database()
+        .faces()
+        .filter(|face| face.monospaced)
+        .filter_map(|face| face.families.first().map(|(name, _)| name.clone()))
+        .collect();
+    families.sort_by_key(|name| name.to_lowercase());
+    families.dedup();
+    families
+}
+
 #[derive(Clone)]
 struct Face {
     data: Arc<Vec<u8>>,

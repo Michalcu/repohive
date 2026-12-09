@@ -75,6 +75,9 @@ pub struct Config {
     pub update_source: Option<UpdateSource>,
     pub update_server: String,
     pub workspaces: Vec<KnownWorkspace>,
+    /// Keyboard shortcuts that differ from the defaults: action id to keys
+    /// like "Ctrl+Shift+K"; an empty list leaves the action without keys.
+    pub shortcuts: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 impl Default for Config {
@@ -103,6 +106,7 @@ impl Default for Config {
             update_source: Some(UpdateSource::Github),
             update_server: String::new(),
             workspaces: Vec::new(),
+            shortcuts: Default::default(),
         }
     }
 }

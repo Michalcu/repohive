@@ -1,11 +1,12 @@
 import { Button, LineEdit, ComboBox } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Texts } from "texts.slint";
-import { SessionItem, SwitchItem, SessionHeader, GitRow, DiffRow, CommitRow, HiddenItem, SettingsData, RepoChoice, ShellTab } from "types.slint";
+import { SessionItem, SwitchItem, SessionHeader, GitRow, DiffRow, CommitRow, HiddenItem, RepoChoice, ShellTab } from "types.slint";
 import { StatusMark, StatusPill, ToolButton, TabButton, Muted, WorkspaceBadge } from "widgets.slint";
 import { ShellPanel, TerminalArea } from "terminal.slint";
 import { GitPage, ChangeList, CommitList, RepoPicker } from "git.slint";
-import { HiddenDialog, SettingsDialog, ConfirmDialog, SwitcherDialog } from "dialogs.slint";
+import { HiddenDialog, ConfirmDialog, SwitcherDialog } from "dialogs.slint";
+import { SettingsPage } from "settings.slint";
 
 // The session tree: selection with arrows, F2 renames, Delete removes,
 // Alt+arrows and dragging change the order.
@@ -16,8 +17,8 @@ component SessionTree inherits Rectangle {
     in-out property <string> rename-text;
     callback select(key: string, focus-terminal: bool);
     callback activate();
-    callback toggle-shell();
-    callback open-switcher();
+    // A key the tree does not use: maybe one of the app's shortcuts.
+    callback shortcut(text: string, control: bool, alt: bool, shift: bool, meta: bool) -> bool;
     callback rename(key: string, name: string);
     callback remove(key: string);
     callback move(key: string, delta: int);
@@ -47,17 +48,8 @@ component SessionTree inherits Rectangle {
             if root.renaming-key != "" {
                 return reject;
             }
-            if event.modifiers.control && event.modifiers.shift && (event.text == "k" || event.text == "K" || event.text == "\u{b}") {
-                root.open-switcher();
-                return accept;
-            }
-            // Ctrl+Shift+T or Ctrl+`: the terminal with the shell.
-            if event.modifiers.control && ((event.modifiers.shift && (event.text == "t" || event.text == "T" || event.text == "\u{14}")) || event.text == "`") {
-                root.toggle-shell();
-                return accept;
-            }
             if root.sessions.length == 0 {
-                return reject;
+                return root.shortcut(event.text, event.modifiers.control, event.modifiers.alt, event.modifiers.shift, event.modifiers.meta) ? accept : reject;
             }
             if event.modifiers.alt && event.text == Key.UpArrow && root.active-index > 0 {
                 root.move(root.sessions[root.active-index].key, -1);
@@ -76,7 +68,7 @@ component SessionTree inherits Rectangle {
                 return accept;
             }
             if root.active-index < 0 {
-                return reject;
+                return root.shortcut(event.text, event.modifiers.control, event.modifiers.alt, event.modifiers.shift, event.modifiers.meta) ? accept : reject;
             }
             if event.text == Key.F2 {
                 root.start-rename(root.active-index);
@@ -90,7 +82,7 @@ component SessionTree inherits Rectangle {
                 root.activate();
                 return accept;
             }
-            return reject;
+            return root.shortcut(event.text, event.modifiers.control, event.modifiers.alt, event.modifiers.shift, event.modifiers.meta) ? accept : reject;
         }
     }
 
@@ -318,8 +310,6 @@ export component WorkspaceWindow inherits Window {
     in property <string> hidden-error;
     in-out property <string> hidden-query;
 
-    in-out property <bool> settings-visible;
-    in-out property <SettingsData> settings;
     in property <string> version;
     in property <string> update-status;
     in property <bool> update-available;
@@ -369,11 +359,14 @@ export component WorkspaceWindow inherits Window {
     callback file-action(action: string, repo: int, file: int);
     // Sessions that still work when the window is to close; 0 = no question.
     in-out property <int> confirm-close;
+    // The first key of the shell terminal's shortcut, for hints.
+    in property <string> shell-shortcut;
     // The quick switcher (Ctrl+Shift+K).
     in-out property <bool> switcher-visible;
     in property <[SwitchItem]> switcher-items;
     in-out property <int> switcher-current;
-    callback open-switcher();
+    // A key outside the terminals that may be a shortcut.
+    callback shortcut(text: string, control: bool, alt: bool, shift: bool, meta: bool) -> bool;
     callback switcher-search(text: string);
     callback switcher-choose(key: string);
     // Search in the terminals: the match shown and the number of matches.
@@ -396,13 +389,7 @@ export component WorkspaceWindow inherits Window {
     callback open-hidden();
     callback hidden-search(text: string);
     callback restore-session(id: string);
-    callback open-settings();
-    callback save-settings(data: SettingsData);
-    callback check-updates();
-    callback install-update();
     callback open-home();
-    callback open-source();
-    callback open-licenses();
 
     // The terminal with the workspace's shell.
     in-out property <bool> shell-visible;
@@ -422,7 +409,6 @@ export component WorkspaceWindow inherits Window {
     // A click shows or hides the panel; the keyboard shortcut also moves
     // the focus between the terminals.
     callback shell-toggle();
-    callback shell-shortcut();
     callback shell-kill();
     callback shell-restart();
     callback shell-resized(height: length);
@@ -524,8 +510,9 @@ export component WorkspaceWindow inherits Window {
                 ToolButton {
                     y: (parent.height - self.height) / 2;
                     text: @tr("Settings");
+                    active: root.page == "settings";
                     badge: root.update-available ? 1 : 0;
-                    clicked => { root.open-settings(); }
+                    clicked => { root.show-page(root.page == "settings" ? "sessions" : "settings"); }
                 }
                 ToolButton {
                     y: (parent.height - self.height) / 2;
@@ -544,8 +531,9 @@ export component WorkspaceWindow inherits Window {
                 rename-text <=> root.rename-text;
                 select(key, focus-terminal) => { root.select-session(key, focus-terminal); }
                 activate => { root.focus-terminal(); }
-                toggle-shell => { root.shell-shortcut(); }
-                open-switcher => { root.open-switcher(); }
+                shortcut(text, control, alt, shift, meta) => {
+                    return root.shortcut(text, control, alt, shift, meta);
+                }
                 rename(key, name) => { root.rename-session(key, name); }
                 remove(key) => { root.remove-session(key); }
                 move(key, delta) => { root.move-session(key, delta); }
@@ -641,7 +629,7 @@ export component WorkspaceWindow inherits Window {
                                 y: (parent.height - self.height) / 2;
                                 text: @tr("Terminal");
                                 active: root.shell-visible;
-                                tooltip: @tr("A shell in the workspace folder (Ctrl+Shift+T)");
+                                tooltip: @tr("A shell in the workspace folder") + (root.shell-shortcut != "" ? " (" + root.shell-shortcut + ")" : "");
                                 clicked => { root.shell-toggle(); }
                             }
                             ToolButton {
@@ -700,7 +688,7 @@ export component WorkspaceWindow inherits Window {
                                     width: self.preferred-width;
                                     x: (parent.width - self.width) / 2;
                                     y: parent.height / 2 + Theme.base * 3;
-                                    text: @tr("Open a terminal (Ctrl+Shift+T)");
+                                    text: @tr("Open a terminal") + (root.shell-shortcut != "" ? " (" + root.shell-shortcut + ")" : "");
                                     clicked => { root.shell-toggle(); }
                                 }
                             }
@@ -754,6 +742,7 @@ export component WorkspaceWindow inherits Window {
                             }
                         }
                         shell := ShellPanel {
+                            shortcut: root.shell-shortcut;
                             height: root.shell-visible ? root.shell-height : 0px;
                             visible: root.shell-visible;
                             label: root.shell-label;
@@ -865,6 +854,9 @@ export component WorkspaceWindow inherits Window {
                                     can-open: root.local-files;
                                     focus-request: root.side-focus-request;
                                     leave => { root.focus-terminal(); }
+                                    shortcut(text, control, alt, shift, meta) => {
+                                        return root.shortcut(text, control, alt, shift, meta);
+                                    }
                                     empty-text: @tr("This session has not changed any file yet.");
                                     file-selected(repo, file) => { root.side-file-selected(repo, file); }
                                     file-action(action, repo, file) => { root.file-action(action, repo, file); }
@@ -935,7 +927,16 @@ export component WorkspaceWindow inherits Window {
         cursor <=> root.git-cursor;
         file-action(action, repo, file) => { root.file-action(action, repo, file); }
         close => { root.show-page("sessions"); }
-        open-switcher => { root.open-switcher(); }
+        shortcut(text, control, alt, shift, meta) => {
+            return root.shortcut(text, control, alt, shift, meta);
+        }
+    }
+
+    if root.page == "settings": SettingsPage {
+        x: main.absolute-position.x - root.absolute-position.x;
+        y: main.absolute-position.y - root.absolute-position.y;
+        width: main.width;
+        height: main.height;
     }
 
     if root.message != "": Rectangle {
@@ -986,27 +987,6 @@ export component WorkspaceWindow inherits Window {
         restore(id) => { root.restore-session(id); }
         dismissed => {
             root.hidden-visible = false;
-            root.focus-terminal();
-        }
-    }
-
-    if root.settings-visible: SettingsDialog {
-        data <=> root.settings;
-        version: root.version;
-        update-status: root.update-status;
-        update-available: root.update-available;
-        save(data) => { root.save-settings(data); }
-        check-updates => { root.check-updates(); }
-        install-update => { root.install-update(); }
-        open-source => { root.open-source(); }
-        open-licenses => { root.open-licenses(); }
-        remote-host: root.remote-host;
-        stop-agent => {
-            root.settings-visible = false;
-            root.confirm-stop = true;
-        }
-        dismissed => {
-            root.settings-visible = false;
             root.focus-terminal();
         }
     }

@@ -37,9 +37,6 @@ msgstr "Příkaz session"
 msgid "Runs in a login shell, so it may be a wrapper with its own arguments. Applies to sessions started later."
 msgstr "Spouští se v login shellu, takže to může být i wrapper s vlastními argumenty. Platí pro sessions spuštěné později."
 
-msgid "Extra arguments, one per line"
-msgstr "Další argumenty, jeden na řádek"
-
 msgid "For example --model opus or --permission-mode acceptEdits."
 msgstr "Například --model opus nebo --permission-mode acceptEdits."
 
@@ -55,12 +52,6 @@ msgstr "Rychlost kolečka myši"
 msgid "Terminal font"
 msgstr "Písmo terminálu"
 
-msgid "A monospace font family installed on the system; empty chooses one automatically."
-msgstr "Neproporcionální písmo nainstalované v systému; prázdné pole vybere písmo automaticky."
-
-msgid "automatic"
-msgstr "automaticky"
-
 msgid "Language"
 msgstr "Jazyk"
 
@@ -69,9 +60,6 @@ msgstr "Podle systému"
 
 msgid "Repository scan depth"
 msgstr "Hloubka hledání repozitářů"
-
-msgid "Folders skipped by the scan, comma separated"
-msgstr "Složky, které hledání přeskočí, oddělené čárkou"
 
 msgid "Ignored files"
 msgstr "Ignorované soubory"
@@ -126,9 +114,6 @@ msgstr "Licence použitých knihoven"
 
 msgid "Cancel"
 msgstr "Zrušit"
-
-msgid "Save"
-msgstr "Uložit"
 
 msgid "clean"
 msgstr "bez změn"
@@ -583,20 +568,11 @@ msgstr "Obrázek se nepodařilo předat na server: {}"
 msgid "The server still runs the RepoHive agent {}. It keeps its sessions running; to update it, stop it in Settings › Server and open the workspace again."
 msgstr "Na serveru stále běží agent RepoHive {}. Jeho sessions běží dál; pro aktualizaci ho ukončete v Nastavení › Server a workspace otevřete znovu."
 
-msgid "A shell in the workspace folder (Ctrl+Shift+T)"
-msgstr "Shell ve složce workspace (Ctrl+Shift+T)"
-
 msgid "End"
 msgstr "Ukončit"
 
 msgid "Ends the shell and everything it runs."
 msgstr "Ukončí shell i vše, co v něm běží."
-
-msgid "Hides the terminal; the shell keeps running (Ctrl+Shift+T)."
-msgstr "Skryje terminál; shell běží dál (Ctrl+Shift+T)."
-
-msgid "Open a terminal (Ctrl+Shift+T)"
-msgstr "Otevřít terminál (Ctrl+Shift+T)"
 
 msgid "Terminal"
 msgstr "Terminál"
@@ -609,9 +585,6 @@ msgstr "Další shell"
 
 msgid "Hide"
 msgstr "Skrýt"
-
-msgid "Hides the terminal; the shells keep running (Ctrl+Shift+T)."
-msgstr "Skryje terminál; shelly běží dál (Ctrl+Shift+T)."
 
 msgid "Terminal {}"
 msgstr "Terminál {}"
@@ -702,3 +675,153 @@ msgstr "Čeká na vás {}"
 
 msgid "Last active {} ago"
 msgstr "Naposledy aktivní před {}"
+
+msgid "A shell in the workspace folder"
+msgstr "Shell ve složce workspace"
+
+msgid "Add"
+msgstr "Přidat"
+
+msgid "Automatic"
+msgstr "Automaticky"
+
+msgid "Back to the default value"
+msgstr "Vrátit výchozí hodnotu"
+
+msgid "Changed files in the panel"
+msgstr "Změněné soubory v panelu"
+
+msgid "Checks your own server with signed updates at start and twice a day."
+msgstr "Kontroluje vlastní server s podepsanými aktualizacemi při spuštění a dvakrát denně."
+
+msgid "Claude Code"
+msgstr "Claude Code"
+
+msgid "Click a key to record another one; Backspace removes it, Esc cancels. A shortcut needs Ctrl, Alt or Super (F1–F12 work alone)."
+msgstr "Klikněte na klávesu a stiskněte jinou; Backspace ji odebere, Esc zruší. Zkratka potřebuje Ctrl, Alt nebo Super (F1–F12 fungují i samotné)."
+
+msgid "Copy"
+msgstr "Kopírovat"
+
+msgid "Default"
+msgstr "Výchozí"
+
+msgid "Default font size"
+msgstr "Výchozí velikost písma"
+
+msgid "Extra arguments"
+msgstr "Další argumenty"
+
+msgid "Fixed keys: ↑ ↓ Enter F2 Delete Alt+↑ ↓ in the session tree; arrows, ← → and Enter in lists of changed files; Esc closes dialogs and pages; Enter or Shift+Enter in the terminal search."
+msgstr "Pevné klávesy: ↑ ↓ Enter F2 Delete Alt+↑ ↓ ve stromu sessions; šipky, ← → a Enter v seznamech změněných souborů; Esc zavírá dialogy a stránky; Enter nebo Shift+Enter v hledání v terminálu."
+
+msgid "Folders skipped by the scan"
+msgstr "Složky vynechané při hledání"
+
+msgid "Folders with these names are not searched for repositories."
+msgstr "Ve složkách s těmito názvy se repozitáře nehledají."
+
+msgid "General"
+msgstr "Obecné"
+
+msgid "Git"
+msgstr "Git"
+
+msgid "Git overview of this session"
+msgstr "Git přehled této session"
+
+msgid "Hides the terminal; the shells keep running."
+msgstr "Skryje terminál; shelly běží dál."
+
+msgid "History: page down"
+msgstr "Historie: o stránku dolů"
+
+msgid "History: page up"
+msgstr "Historie: o stránku nahoru"
+
+msgid "How deep folders are searched for repositories."
+msgstr "Jak hluboko se ve složkách hledají repozitáře."
+
+msgid "Keep it there"
+msgstr "Nechat tam"
+
+msgid "Keyboard"
+msgstr "Klávesy"
+
+msgid "Keyboard shortcuts"
+msgstr "Klávesové zkratky"
+
+msgid "Larger font"
+msgstr "Větší písmo"
+
+msgid "Lines per wheel step in programs that handle the mouse."
+msgstr "Řádků na jeden krok kolečka v programech, které obsluhují myš."
+
+msgid "Monospace fonts installed on the system."
+msgstr "Neproporcionální písma nainstalovaná v systému."
+
+msgid "Never list ignored files matching"
+msgstr "Nikdy nezobrazovat ignorované soubory odpovídající"
+
+msgid "Next session"
+msgstr "Další session"
+
+msgid "No setting matches the search."
+msgstr "Hledání neodpovídá žádné nastavení."
+
+msgid "Open a terminal"
+msgstr "Otevřít terminál"
+
+msgid "Paste"
+msgstr "Vložit"
+
+msgid "Patterns for file names or paths, for example *.env or *secret*."
+msgstr "Vzory názvů souborů nebo cest, například *.env nebo *secret*."
+
+msgid "Press keys…"
+msgstr "Stiskněte klávesy…"
+
+msgid "Previous session"
+msgstr "Předchozí session"
+
+msgid "Programs in the terminal (Claude Code, shells) no longer get this key."
+msgstr "Programy v terminálu (Claude Code, shelly) tuto klávesu už nedostanou."
+
+msgid "Quick switcher"
+msgstr "Rychlý přepínač"
+
+msgid "Restore all defaults"
+msgstr "Obnovit všechny výchozí"
+
+msgid "Search settings"
+msgstr "Hledat v nastavení"
+
+msgid "Shell terminal: open, move to, hide"
+msgstr "Terminál se shellem: otevřít, přejít, skrýt"
+
+msgid "Smaller font"
+msgstr "Menší písmo"
+
+msgid "The color of this workspace in the title bar and the list of workspaces."
+msgstr "Barva tohoto workspace v záhlaví a v seznamu workspaces."
+
+msgid "This workspace"
+msgstr "Tento workspace"
+
+msgid "Update server"
+msgstr "Server s aktualizacemi"
+
+msgid "Use it here"
+msgstr "Použít zde"
+
+msgid "Window"
+msgstr "Okno"
+
+msgid "{} is already used by “{}”."
+msgstr "{} už používá „{}“."
+
+msgid "{} is no shortcut: it needs Ctrl, Alt or Super, so that typing keeps working."
+msgstr "{} nemůže být zkratka: potřebuje Ctrl, Alt nebo Super, aby psaní fungovalo dál."
+
+msgid "← Back"
+msgstr "← Zpět"

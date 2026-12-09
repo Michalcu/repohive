@@ -16,18 +16,20 @@ use infrastructure::claude::{self, HookEvent, StatusReport};
 use infrastructure::git::{self, CommitLog, CommitPlace, DiffNote, DiffResult};
 use infrastructure::paths::{AppPaths, write_atomic};
 use infrastructure::pty::StartSpec;
-use infrastructure::store::{self, SessionStore, UpdateSource};
+use infrastructure::store::{self, SessionStore};
 use infrastructure::terminal::{Terminal, TerminalListener};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::app::{App, post, set_vec_model};
 use crate::host::{Host, Link, RemoteWorkspace};
+use crate::keymap;
 use crate::overview::{self, Overview, OverviewRequest, RowFilter};
+use crate::settings_page;
 use crate::terminal::input::{Modifiers, MouseButton, MouseKind};
 use crate::terminal::{Request, TerminalView};
 use crate::{
     CommitRow, DiffRow, GraphSegment, HiddenItem, RepoChoice, SessionHeader, SessionItem,
-    SettingsData, SwitchItem, Texts, WorkspaceWindow, util,
+    SwitchItem, Texts, WorkspaceWindow, util,
 };
 use infrastructure::remote::client::RemoteClient;
 use infrastructure::store::Persist;
@@ -365,6 +367,9 @@ impl Workspace {
     }
 
     fn close_now(&self) {
+        if let Some(app) = self.app() {
+            settings_page::flush(&app);
+        }
         self.remember_window();
         self.kill_all();
         if let Some(app) = self.app() {
@@ -418,6 +423,14 @@ impl Workspace {
         self.window.set_initials(initials(&name).into());
         self.window.set_tint(app.color_of(&self.path_text));
         self.window.set_font_base(config.font_size as f32);
+        let shell_key = app
+            .keymap
+            .borrow()
+            .keys(keymap::Action::Shell)
+            .first()
+            .cloned()
+            .unwrap_or_default();
+        self.window.set_shell_shortcut(shell_key.into());
         self.window
             .global::<crate::Theme>()
             .set_mono_font(util::mono_font().into());
@@ -765,7 +778,6 @@ impl Workspace {
                 }
             }
         }
-        window.on_open_switcher(with!(weak, |ws| ws.open_switcher()));
         window.on_switcher_search({
             let weak = weak.clone();
             move |text| {
@@ -792,7 +804,20 @@ impl Workspace {
                 ws.show_shell();
             }
         }));
-        window.on_shell_shortcut(with!(weak, |ws| ws.shell_shortcut(Pane::Claude)));
+        window.on_shortcut({
+            let weak = weak.clone();
+            move |text, control, alt, shift, meta| {
+                weak.upgrade().is_some_and(|ws| {
+                    let modifiers = Modifiers {
+                        control,
+                        alt,
+                        shift,
+                        meta,
+                    };
+                    ws.shortcut(None, &text, modifiers)
+                })
+            }
+        });
         window.on_shell_kill(with!(weak, |ws| ws.kill_shell()));
         window.on_shell_new_tab(with!(weak, |ws| ws.new_shell()));
         window.on_shell_select_tab({
@@ -1029,42 +1054,41 @@ impl Workspace {
                 }
             }
         });
-        window.on_open_settings(with!(weak, |ws| ws.open_settings()));
-        window.on_save_settings({
-            let weak = weak.clone();
-            move |data| {
-                if let Some(ws) = weak.upgrade() {
-                    ws.save_settings(data);
-                }
-            }
-        });
-        window.on_check_updates({
-            let weak = weak.clone();
-            move || {
-                if let Some(ws) = weak.upgrade()
-                    && let Some(app) = ws.app()
-                {
-                    // The choice in the form, even before it is saved.
-                    let data = ws.window.get_settings();
-                    let url = match data.update_source {
-                        0 => util::GITHUB_UPDATES.to_owned(),
-                        _ => data.update_server.trim().to_owned(),
-                    };
-                    crate::updates_ui::check_now(&app, url);
-                }
-            }
-        });
-        window.on_install_update(with!(weak, |ws| {
-            if let Some(app) = ws.app() {
-                crate::updates_ui::install(&app);
-            }
-        }));
-        window.on_open_source(|| {
-            let _ = open::that_detached(util::SOURCE_URL);
-        });
-        window.on_open_licenses(|| {
-            let _ = open::that_detached(util::third_party_licenses());
-        });
+        {
+            let page = settings_page::Page::Workspace(self.id.clone());
+            let close = weak.clone();
+            let keys = weak.clone();
+            let color = weak.clone();
+            let stop = weak.clone();
+            settings_page::wire(
+                &window.global::<crate::SettingsState>(),
+                self.app.clone(),
+                page,
+                settings_page::Hooks {
+                    close: Box::new(move || {
+                        if let Some(ws) = close.upgrade() {
+                            ws.show_page("sessions");
+                        }
+                    }),
+                    shortcut: Box::new(move |text, modifiers| {
+                        keys.upgrade()
+                            .is_some_and(|ws| ws.shortcut(None, text, modifiers))
+                    }),
+                    set_color: Box::new(move |index| {
+                        if let Some(ws) = color.upgrade()
+                            && let Some(app) = ws.app()
+                        {
+                            app.set_workspace_color(&ws.id, index);
+                        }
+                    }),
+                    stop_agent: Box::new(move || {
+                        if let Some(ws) = stop.upgrade() {
+                            ws.window.set_confirm_stop(true);
+                        }
+                    }),
+                },
+            );
+        }
         window.on_open_home(with!(weak, |ws| {
             if let Some(app) = ws.app() {
                 app.show_home();
@@ -1132,64 +1156,80 @@ impl Workspace {
 
     /// A key in one of the terminals. App shortcuts first, then the program.
     fn pane_key(&self, pane: Pane, text: &str, modifiers: Modifiers) -> bool {
-        let Modifiers {
-            control,
-            alt,
-            shift,
-            ..
-        } = modifiers;
-        if control && ((shift && matches!(text, "t" | "T" | "\u{14}")) || text == "`") {
-            self.shell_shortcut(pane);
-            return true;
-        }
         if pane == Pane::Shell && self.active_shell_ended() && matches!(text, "\n" | "\r") {
             self.restart_shell();
             return true;
         }
-        if control && shift && (text.eq_ignore_ascii_case("g") || text == "\u{7}") {
-            self.open_git_for_active();
+        if self.shortcut(Some(pane), text, modifiers) {
             return true;
-        }
-        if control && shift && (text.eq_ignore_ascii_case("k") || text == "\u{b}") {
-            self.open_switcher();
-            return true;
-        }
-        if control && shift && (text.eq_ignore_ascii_case("e") || text == "\u{5}") {
-            self.focus_changes();
-            return true;
-        }
-        if control && shift && (text.eq_ignore_ascii_case("f") || text == "\u{6}") {
-            match pane {
-                Pane::Claude => self.window.invoke_open_search(),
-                Pane::Shell => self.window.invoke_shell_open_search(),
-            }
-            return true;
-        }
-        // Font size, as in other terminals. Ctrl+Shift+- (Ctrl+_, undo in
-        // Claude Code) is left alone.
-        if control && !alt {
-            let delta = match text {
-                "=" | "+" => Some(1),
-                "-" if !shift => Some(-1),
-                "0" if !shift => Some(0),
-                _ => None,
-            };
-            if let Some(delta) = delta {
-                self.zoom(delta);
-                return true;
-            }
-        }
-        if control && shift && !alt {
-            let up = text == char::from(slint::platform::Key::UpArrow).to_string();
-            let down = text == char::from(slint::platform::Key::DownArrow).to_string();
-            if up || down {
-                self.select_neighbour(if up { -1 } else { 1 });
-                return true;
-            }
         }
         let (handled, request) = self.pane_view(pane).borrow_mut().key(text, modifiers);
         self.handle_request(pane, request);
         handled
+    }
+
+    /// A key that may be one of the app's shortcuts; `pane` is the terminal
+    /// it was pressed in, if any. Returns whether it was used.
+    fn shortcut(&self, pane: Option<Pane>, text: &str, modifiers: Modifiers) -> bool {
+        let Some(app) = self.app() else { return false };
+        let action = app.keymap.borrow().of_event(text, modifiers);
+        match action {
+            Some(action) => self.run_action(action, pane),
+            None => false,
+        }
+    }
+
+    fn run_action(&self, action: keymap::Action, pane: Option<Pane>) -> bool {
+        use keymap::Action;
+        match action {
+            Action::Switcher => self.open_switcher(),
+            Action::Git => {
+                if self.window.get_page() == "git" {
+                    self.show_page("sessions");
+                } else {
+                    self.open_git_for_active();
+                }
+            }
+            Action::Changes => self.focus_changes(),
+            Action::Shell => self.shell_shortcut(pane.unwrap_or(Pane::Claude)),
+            Action::PreviousSession => self.select_neighbour(-1),
+            Action::NextSession => self.select_neighbour(1),
+            Action::NewSession => self.new_session(),
+            Action::Settings => {
+                if self.window.get_page() == "settings" {
+                    self.show_page("sessions");
+                } else {
+                    self.show_page("settings");
+                }
+            }
+            Action::ZoomIn => self.zoom(1),
+            Action::ZoomOut => self.zoom(-1),
+            Action::ZoomReset => self.zoom(0),
+            Action::Find | Action::Copy | Action::Paste | Action::PageUp | Action::PageDown => {
+                let Some(pane) = pane else { return false };
+                match action {
+                    Action::Find => match pane {
+                        Pane::Claude => self.window.invoke_open_search(),
+                        Pane::Shell => self.window.invoke_shell_open_search(),
+                    },
+                    Action::Copy => {
+                        let text = self.pane_view(pane).borrow().selection_text();
+                        if let Some(text) = text {
+                            self.handle_request(pane, Request::Copy(text));
+                        }
+                    }
+                    Action::Paste => self.handle_request(pane, Request::Paste),
+                    // Full-screen programs without history get the key.
+                    _ => {
+                        return self
+                            .pane_view(pane)
+                            .borrow_mut()
+                            .scroll_page(action == Action::PageUp);
+                    }
+                }
+            }
+        }
+        true
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1825,11 +1865,17 @@ impl Workspace {
     }
 
     fn show_page(&self, page: &str) {
+        let Some(app) = self.app() else { return };
+        if self.window.get_page() == "settings" && page != "settings" {
+            settings_page::flush(&app);
+        }
         self.window.set_page(page.into());
-        if page == "git" {
-            self.refresh_overview();
-        } else {
-            self.window.invoke_focus_terminal();
+        match page {
+            "git" => self.refresh_overview(),
+            "settings" => {
+                settings_page::open(&app, &settings_page::Page::Workspace(self.id.clone()))
+            }
+            _ => self.window.invoke_focus_terminal(),
         }
     }
 
@@ -3132,86 +3178,6 @@ impl Workspace {
         }
         self.window.set_hidden_visible(false);
         self.select(&key, true);
-    }
-
-    // ---- settings ----
-
-    fn open_settings(&self) {
-        let Some(app) = self.app() else { return };
-        let config = app.config();
-        self.window.set_settings(SettingsData {
-            command: config.command.into(),
-            extra_args: config.extra_args.join("\n").into(),
-            scan_depth: config.scan_depth as i32,
-            skip_dirs: config.skip_dirs.join(", ").into(),
-            show_ignored: config.show_ignored,
-            ignored_excludes: config.ignored_excludes.join(", ").into(),
-            scroll_speed: config.scroll_speed.round() as i32,
-            font_size: config.font_size as i32,
-            terminal_font_size: config.terminal_font_size as i32,
-            terminal_font: config.terminal_font.into(),
-            language: match config.language.as_str() {
-                "en" => 1,
-                "cs" => 2,
-                _ => 0,
-            },
-            update_source: match config.update_source {
-                Some(UpdateSource::Server) => 1,
-                Some(UpdateSource::Off) => 2,
-                _ => 0,
-            },
-            update_server: config.update_server.into(),
-            notifications: config.notifications,
-        });
-        crate::updates_ui::show_state(&app, &self.window);
-        self.window.set_settings_visible(true);
-    }
-
-    fn save_settings(&self, data: SettingsData) {
-        let Some(app) = self.app() else { return };
-        let split = |text: &str| -> Vec<String> {
-            text.split(',')
-                .map(|part| part.trim().to_owned())
-                .filter(|part| !part.is_empty())
-                .collect()
-        };
-        {
-            let mut config = app.config.borrow_mut();
-            config.command = data.command.to_string();
-            config.extra_args = data
-                .extra_args
-                .lines()
-                .map(|line| line.trim().to_owned())
-                .filter(|line| !line.is_empty())
-                .collect();
-            config.scan_depth = data.scan_depth.max(1) as u32;
-            config.skip_dirs = split(&data.skip_dirs);
-            config.show_ignored = data.show_ignored;
-            config.ignored_excludes = split(&data.ignored_excludes);
-            config.scroll_speed = data.scroll_speed as f32;
-            config.font_size = data.font_size.max(0) as u32;
-            config.terminal_font_size = data.terminal_font_size.max(0) as u32;
-            config.terminal_font = data.terminal_font.trim().to_owned();
-            config.language = match data.language {
-                1 => "en".to_owned(),
-                2 => "cs".to_owned(),
-                _ => String::new(),
-            };
-            config.notifications = data.notifications;
-            config.update_server = data.update_server.trim().to_owned();
-            config.update_source = Some(match data.update_source {
-                1 => UpdateSource::Server,
-                2 => UpdateSource::Off,
-                _ => UpdateSource::Github,
-            });
-            let normalized = config.clone().normalized();
-            *config = normalized;
-        }
-        app.save_config();
-        self.window.set_settings_visible(false);
-        self.window.invoke_focus_terminal();
-        app.settings_changed();
-        self.refresh_sessions();
     }
 }
 

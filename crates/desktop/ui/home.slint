@@ -3,6 +3,7 @@ import { Theme } from "theme.slint";
 import { RemoteDir, WorkspaceCard } from "types.slint";
 import { Muted, ToolButton, WorkspaceBadge } from "widgets.slint";
 import { RemoteDialog } from "remote.slint";
+import { SettingsPage } from "settings.slint";
 
 export component HomeWindow inherits Window {
     in property <[WorkspaceCard]> workspaces;
@@ -29,6 +30,8 @@ export component HomeWindow inherits Window {
     callback open-workspace(id: string);
     callback forget-workspace(id: string);
     callback set-color(id: string, index: int);
+    in-out property <bool> settings-visible;
+    callback open-settings();
 
     title: "RepoHive";
     preferred-width: 860px;
@@ -61,6 +64,10 @@ export component HomeWindow inherits Window {
                 Muted {
                     text: @tr("Claude Code sessions over workspaces with many repositories. Each workspace opens in its own window.");
                 }
+            }
+            Button {
+                text: @tr("Settings");
+                clicked => { root.open-settings(); }
             }
             Button {
                 text: @tr("Connect to server…");
@@ -186,6 +193,10 @@ export component HomeWindow inherits Window {
                 }
             }
         }
+    }
+
+    if root.settings-visible: SettingsPage {
+        show-back: true;
     }
 
     if root.remote-visible: RemoteDialog {

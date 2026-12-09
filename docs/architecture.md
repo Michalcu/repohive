@@ -42,6 +42,14 @@ are translated into the sequences a terminal program expects (`terminal::input`)
 that track the mouse (Claude Code in full-screen mode) one wheel step sends several reports,
 which is how the wheel speed setting works; `CLAUDE_CODE_SCROLL_SPEED` is fixed to 1.
 
+Shortcuts go through one table, `desktop::keymap`: every action has an id, default keys and
+the keys from `config.shortcuts` (only those that differ from the defaults are stored). A key
+event becomes a chord like `Ctrl+Shift+K`; the terminals ask the table before translating a
+key, and the session tree, the lists of changed files, the git overview and the settings page
+pass the keys they do not use to Rust through a `shortcut` callback. The settings page
+(`settings.slint`, `settings_page.rs`) works on the configuration directly: each change is
+applied in memory at once and saved after a short pause in typing.
+
 ## Claude Code
 
 - **Start.** A new session gets an ID from RepoHive: `claude --session-id <id>`. A session
