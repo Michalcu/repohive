@@ -32,8 +32,6 @@ pub enum Request {
     ListDir {
         path: String,
     },
-    /// Starts a terminal unless one with the key runs already.
-    Start(StartTerminal),
     /// Sends the terminal's screen and then its output on a channel.
     Attach {
         key: String,
@@ -70,6 +68,15 @@ pub enum Request {
     /// Starts Claude Code for a session, resuming its conversation when one
     /// exists.
     StartSession(StartSession),
+    /// Starts one of the workspace's shells (the user's login shell in the
+    /// workspace folder), unless it runs already. Its terminal has the key
+    /// [`shell_key`].
+    StartShell {
+        workspace: String,
+        shell: u32,
+        cols: u16,
+        rows: u16,
+    },
     /// The user looks at a session now.
     Seen {
         workspace: String,
@@ -162,6 +169,9 @@ pub struct WorkspaceInfo {
     pub sessions: Vec<(String, SessionState)>,
     /// Sessions whose terminal runs.
     pub running: Vec<String>,
+    /// Numbers of the workspace's shells that run.
+    #[serde(default)]
+    pub shells: Vec<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -173,17 +183,16 @@ pub struct TranscriptItem {
     pub modified: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct StartTerminal {
-    pub key: String,
-    /// The command in the syntax of the user's login shell.
-    pub command: String,
-    /// Arguments passed as separate words.
-    pub args: Vec<String>,
-    pub env: Vec<(String, String)>,
-    pub dir: String,
-    pub cols: u16,
-    pub rows: u16,
+/// The terminal key of one of a workspace's shells.
+pub fn shell_key(workspace: &str, shell: u32) -> String {
+    format!("shell-{workspace}-{shell}")
+}
+
+/// The shell number of a terminal key of the workspace, if it is a shell's.
+pub fn shell_of(workspace: &str, key: &str) -> Option<u32> {
+    key.strip_prefix(&format!("shell-{workspace}-"))?
+        .parse()
+        .ok()
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -283,12 +292,12 @@ mod tests {
     fn messages_round_trip_through_frames() {
         let message = ClientMessage::Request {
             id: 3,
-            request: Request::Start(StartTerminal {
+            request: Request::StartSession(StartSession {
+                workspace: "w".into(),
                 key: "k".into(),
+                claude_id: "c".into(),
                 command: "claude".into(),
-                args: vec!["--resume".into(), "x y".into()],
-                env: vec![("A".into(), "1".into())],
-                dir: "/srv/a b".into(),
+                extra_args: vec!["--model".into(), "x y".into()],
                 cols: 80,
                 rows: 24,
             }),
@@ -310,5 +319,14 @@ mod tests {
         };
         assert_eq!(Frame::parse_control::<AgentMessage>(&data).unwrap(), answer);
         assert!(Frame::parse_control::<AgentMessage>(b"{\"type\":\"nope\"}").is_err());
+    }
+
+    #[test]
+    fn shell_keys_round_trip() {
+        let key = shell_key("abc123", 7);
+        assert_eq!(shell_of("abc123", &key), Some(7));
+        assert_eq!(shell_of("other", &key), None);
+        assert_eq!(shell_of("abc123", "shell-abc123-x"), None);
+        assert_eq!(shell_of("abc123", "0b6c4a1e-9f3d"), None);
     }
 }

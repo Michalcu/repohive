@@ -582,3 +582,36 @@ msgstr "Obrázek se nepodařilo předat na server: {}"
 
 msgid "The server still runs the RepoHive agent {}. It keeps its sessions running; to update it, stop it in Settings › Server and open the workspace again."
 msgstr "Na serveru stále běží agent RepoHive {}. Jeho sessions běží dál; pro aktualizaci ho ukončete v Nastavení › Server a workspace otevřete znovu."
+
+msgid "A shell in the workspace folder (Ctrl+Shift+T)"
+msgstr "Shell ve složce workspace (Ctrl+Shift+T)"
+
+msgid "End"
+msgstr "Ukončit"
+
+msgid "Ends the shell and everything it runs."
+msgstr "Ukončí shell i vše, co v něm běží."
+
+msgid "Hides the terminal; the shell keeps running (Ctrl+Shift+T)."
+msgstr "Skryje terminál; shell běží dál (Ctrl+Shift+T)."
+
+msgid "Open a terminal (Ctrl+Shift+T)"
+msgstr "Otevřít terminál (Ctrl+Shift+T)"
+
+msgid "Terminal"
+msgstr "Terminál"
+
+msgid "The shell ended (code {})"
+msgstr "Shell skončil (kód {})"
+
+msgid "Another shell"
+msgstr "Další shell"
+
+msgid "Hide"
+msgstr "Skrýt"
+
+msgid "Hides the terminal; the shells keep running (Ctrl+Shift+T)."
+msgstr "Skryje terminál; shelly běží dál (Ctrl+Shift+T)."
+
+msgid "Terminal {}"
+msgstr "Terminál {}"

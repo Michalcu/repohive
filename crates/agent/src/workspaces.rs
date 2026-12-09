@@ -13,9 +13,9 @@ use domain::workspace::workspace_id;
 use infrastructure::claude::{self, TranscriptIndex};
 use infrastructure::git;
 use infrastructure::overview::{self, OverviewRequest};
+use infrastructure::pty::StartSpec;
 use protocol::{
-    Event, OverviewQuery, Request, Response, StartSession, StartTerminal, TranscriptItem,
-    WorkspaceInfo,
+    Event, OverviewQuery, Request, Response, StartSession, TranscriptItem, WorkspaceInfo,
 };
 
 use crate::daemon::Daemon;
@@ -108,12 +108,19 @@ impl Daemon {
             .map(|(key, _)| key.clone())
             .filter(|key| terminals.get(key).is_some_and(|t| t.exit_code.is_none()))
             .collect();
+        let mut shells: Vec<u32> = terminals
+            .iter()
+            .filter(|(_, entry)| entry.exit_code.is_none())
+            .filter_map(|(key, _)| protocol::shell_of(&id, key))
+            .collect();
+        shells.sort_unstable();
         Ok(Response::Workspace(WorkspaceInfo {
             id,
             path: path_text,
             tree,
             sessions,
             running,
+            shells,
         }))
     }
 
@@ -172,15 +179,16 @@ impl Daemon {
         args.push("--settings".to_owned());
         args.push(settings_file.to_string_lossy().into_owned());
         args.extend(start.extra_args.iter().map(|arg| arg.trim().to_owned()));
-        self.start(StartTerminal {
-            key: start.key.clone(),
+        let spec = StartSpec {
             command: start.command,
             args,
             env: vec![("CLAUDE_CODE_SCROLL_SPEED".to_owned(), "1".to_owned())],
-            dir: dir.to_string_lossy().into_owned(),
+            dir,
+            shell: false,
             cols: start.cols,
             rows: start.rows,
-        })?;
+        };
+        self.start(&start.key, spec)?;
         let state = {
             let mut workspaces = self.workspaces.lock().expect("workspaces poisoned");
             let entry = workspaces
@@ -190,6 +198,35 @@ impl Daemon {
             entry.tracker.state(&start.key)
         };
         self.broadcast_state(&start.workspace, &start.key, state);
+        Ok(Response::Done)
+    }
+
+    /// One of the workspace's shells: the user's login shell in its folder.
+    pub fn start_shell(
+        self: &Arc<Self>,
+        workspace: &str,
+        shell: u32,
+        cols: u16,
+        rows: u16,
+    ) -> anyhow::Result<Response> {
+        let dir = {
+            let workspaces = self.workspaces.lock().expect("workspaces poisoned");
+            workspaces
+                .get(workspace)
+                .context("unknown workspace")?
+                .path
+                .clone()
+        };
+        let spec = StartSpec {
+            command: String::new(),
+            args: Vec::new(),
+            env: Vec::new(),
+            dir,
+            shell: true,
+            cols,
+            rows,
+        };
+        self.start(&protocol::shell_key(workspace, shell), spec)?;
         Ok(Response::Done)
     }
 

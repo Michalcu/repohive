@@ -54,6 +54,13 @@ Requirements on the server:
 - The session tree and session states are kept by the agent
   (`~/.local/state/repohive-agent/<host name>/`), so another computer sees the same.
 
+## The shell
+
+Ctrl+Shift+T opens a terminal below the session with your login shell in the workspace
+folder; + adds more shells as tabs. On a remote workspace it runs on the server under the agent, like the sessions: a
+long `apt install` finishes while you are disconnected, and the terminal shows it when you
+come back.
+
 ## Pasting images
 
 Claude Code pastes an image with Ctrl+V by reading the clipboard of the computer it runs on,
@@ -76,7 +83,8 @@ attach. Without an image in the clipboard, Ctrl+V reaches Claude Code as usual.
   password, passphrase or code, RepoHive shows the question in a small window (text from
   the server is marked as such) and passes the answer to ssh only.
 - **The agent can do little.** It runs git only with `status`, `diff`, `rev-parse` and
-  `log` inside open workspaces, starts only the session command, and reads folders and
+  `log` inside open workspaces, starts only Claude Code with the session command from your
+  settings and your login shell for the terminal below the session, and reads folders and
   transcripts. There is no request to run a command or to write a file; the only data it
   writes are its own (session trees, settings, pasted PNG images under a name it picks),
   in folders only your user can open.

@@ -1,9 +1,9 @@
 import { Button, LineEdit, ComboBox } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Texts } from "texts.slint";
-import { SessionItem, SessionHeader, GitRow, DiffRow, CommitRow, HiddenItem, SettingsData, RepoChoice } from "types.slint";
+import { SessionItem, SessionHeader, GitRow, DiffRow, CommitRow, HiddenItem, SettingsData, RepoChoice, ShellTab } from "types.slint";
 import { StatusMark, StatusPill, ToolButton, Muted, WorkspaceBadge } from "widgets.slint";
-import { TerminalArea } from "terminal.slint";
+import { ShellPanel, TerminalArea } from "terminal.slint";
 import { GitPage, ChangeList, DiffView, CommitList, RepoPicker } from "git.slint";
 import { HiddenDialog, SettingsDialog, ConfirmDialog } from "dialogs.slint";
 
@@ -16,6 +16,7 @@ component SessionTree inherits Rectangle {
     in-out property <string> rename-text;
     callback select(key: string, focus-terminal: bool);
     callback activate();
+    callback toggle-shell();
     callback rename(key: string, name: string);
     callback remove(key: string);
     callback move(key: string, delta: int);
@@ -44,6 +45,11 @@ component SessionTree inherits Rectangle {
         key-pressed(event) => {
             if root.renaming-key != "" {
                 return reject;
+            }
+            // Ctrl+Shift+T or Ctrl+`: the terminal with the shell.
+            if event.modifiers.control && ((event.modifiers.shift && (event.text == "t" || event.text == "T" || event.text == "\u{14}")) || event.text == "`") {
+                root.toggle-shell();
+                return accept;
             }
             if root.sessions.length == 0 {
                 return reject;
@@ -358,8 +364,41 @@ export component WorkspaceWindow inherits Window {
     callback open-source();
     callback open-licenses();
 
+    // The terminal with the workspace's shell.
+    in-out property <bool> shell-visible;
+    in-out property <length> shell-height: 240px;
+    in property <string> shell-label;
+    in property <string> shell-exit;
+    in property <[ShellTab]> shell-tabs;
+    in property <int> shell-active-tab;
+    callback shell-select-tab(index: int);
+    callback shell-close-tab(index: int);
+    callback shell-new-tab();
+    in property <image> shell-frame;
+    in property <int> shell-scroll-offset;
+    in property <int> shell-scroll-history;
+    in property <int> shell-scroll-screen;
+    in property <bool> shell-link-hover;
+    // A click shows or hides the panel; the keyboard shortcut also moves
+    // the focus between the terminals.
+    callback shell-toggle();
+    callback shell-shortcut();
+    callback shell-kill();
+    callback shell-restart();
+    callback shell-resized(height: length);
+    callback shell-key(text: string, control: bool, alt: bool, shift: bool, meta: bool) -> bool;
+    callback shell-pointer(kind: int, button: int, x: length, y: length, control: bool, alt: bool, shift: bool);
+    callback shell-scrolled(delta-y: length, x: length, y: length, control: bool, shift: bool);
+    callback shell-geometry(width: length, height: length);
+    callback shell-focus-changed(focused: bool);
+    callback shell-hover(x: length, y: length);
+
     public function focus-terminal() {
         term.focus-terminal();
+    }
+
+    public function focus-shell() {
+        shell.focus-terminal();
     }
 
     public function focus-tree() {
@@ -457,6 +496,7 @@ export component WorkspaceWindow inherits Window {
                 rename-text <=> root.rename-text;
                 select(key, focus-terminal) => { root.select-session(key, focus-terminal); }
                 activate => { root.focus-terminal(); }
+                toggle-shell => { root.shell-shortcut(); }
                 rename(key, name) => { root.rename-session(key, name); }
                 remove(key) => { root.remove-session(key); }
                 move(key, delta) => { root.move-session(key, delta); }
@@ -550,6 +590,13 @@ export component WorkspaceWindow inherits Window {
                             }
                             ToolButton {
                                 y: (parent.height - self.height) / 2;
+                                text: @tr("Terminal");
+                                active: root.shell-visible;
+                                tooltip: @tr("A shell in the workspace folder (Ctrl+Shift+T)");
+                                clicked => { root.shell-toggle(); }
+                            }
+                            ToolButton {
+                                y: (parent.height - self.height) / 2;
                                 text: root.side-visible ? @tr("Hide panel") : @tr("Changes panel");
                                 clicked => { root.side-visible = !root.side-visible; }
                             }
@@ -567,6 +614,7 @@ export component WorkspaceWindow inherits Window {
                         }
                     }
                     HorizontalLayout {
+                      VerticalLayout {
                         Rectangle {
                             term := TerminalArea {
                                 frame: root.frame;
@@ -594,8 +642,95 @@ export component WorkspaceWindow inherits Window {
                                     horizontal-alignment: center;
                                     text: root.sessions.length == 0 ? @tr("Create a session with + New. Each session is a terminal running Claude Code in the workspace folder.") : @tr("Select a session in the tree. It starts (or resumes) when selected.");
                                 }
+                                if !root.shell-visible: ToolButton {
+                                    width: self.preferred-width;
+                                    x: (parent.width - self.width) / 2;
+                                    y: parent.height / 2 + Theme.base * 3;
+                                    text: @tr("Open a terminal (Ctrl+Shift+T)");
+                                    clicked => { root.shell-toggle(); }
+                                }
                             }
                         }
+                        // Splitter: drag or arrow keys change the height.
+                        Rectangle {
+                            // Above the shell panel, so that the line shown
+                            // while dragging down is drawn over it.
+                            z: 1;
+                            height: root.shell-visible ? 5px : 0px;
+                            visible: root.shell-visible;
+                            background: shell-splitter.has-hover || shell-splitter.pressed || shell-splitter-focus.has-focus ? Theme.accent : Theme.border;
+                            // While dragging only a line shows where the panel
+                            // will end; resizing both terminals on every step
+                            // of the mouse would make the drag stutter.
+                            shell-splitter := TouchArea {
+                                mouse-cursor: row-resize;
+                                property <length> drag-height: root.shell-height;
+                                pointer-event(event) => {
+                                    if event.kind == PointerEventKind.down {
+                                        self.drag-height = root.shell-height;
+                                    }
+                                    if event.kind == PointerEventKind.up {
+                                        root.shell-height = self.drag-height;
+                                        root.shell-resized(root.shell-height);
+                                    }
+                                }
+                                moved => {
+                                    self.drag-height = max(120px, min(root.height * 0.7, root.shell-height - (self.mouse-y - self.pressed-y)));
+                                }
+                            }
+                            if shell-splitter.pressed: Rectangle {
+                                y: root.shell-height - shell-splitter.drag-height;
+                                height: 3px;
+                                background: Theme.accent;
+                            }
+                            shell-splitter-focus := FocusScope {
+                                key-pressed(event) => {
+                                    if event.text == Key.UpArrow {
+                                        root.shell-height = min(root.height * 0.7, root.shell-height + 20px);
+                                        root.shell-resized(root.shell-height);
+                                        return accept;
+                                    }
+                                    if event.text == Key.DownArrow {
+                                        root.shell-height = max(120px, root.shell-height - 20px);
+                                        root.shell-resized(root.shell-height);
+                                        return accept;
+                                    }
+                                    return reject;
+                                }
+                            }
+                        }
+                        shell := ShellPanel {
+                            height: root.shell-visible ? root.shell-height : 0px;
+                            visible: root.shell-visible;
+                            label: root.shell-label;
+                            exit-text: root.shell-exit;
+                            tabs: root.shell-tabs;
+                            active-tab: root.shell-active-tab;
+                            select-tab(index) => { root.shell-select-tab(index); }
+                            close-tab(index) => { root.shell-close-tab(index); }
+                            new-tab => { root.shell-new-tab(); }
+                            frame: root.shell-frame;
+                            scroll-offset: root.shell-scroll-offset;
+                            scroll-history: root.shell-scroll-history;
+                            scroll-screen: root.shell-scroll-screen;
+                            link-hover: root.shell-link-hover;
+                            key(text, control, alt, shift, meta) => {
+                                return root.shell-key(text, control, alt, shift, meta);
+                            }
+                            pointer(kind, button, x, y, control, alt, shift) => {
+                                root.shell-pointer(kind, button, x, y, control, alt, shift);
+                            }
+                            scrolled(dy, x, y, control, shift) => {
+                                root.shell-scrolled(dy, x, y, control, shift);
+                            }
+                            geometry(w, h) => { root.shell-geometry(w, h); }
+                            focus-changed(focused) => { root.shell-focus-changed(focused); }
+                            hover(x, y) => { root.shell-hover(x, y); }
+                            hide => { root.shell-toggle(); }
+                            kill => { root.shell-kill(); }
+                            restart => { root.shell-restart(); }
+                        }
+                      }
                         if root.has-session && root.side-visible: Rectangle {
                             width: 5px;
                             background: splitter.has-hover || splitter.pressed || splitter-focus.has-focus ? Theme.accent : Theme.border;

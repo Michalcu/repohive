@@ -52,6 +52,8 @@ pub struct Config {
     /// "" (system), "en" or "cs".
     pub language: String,
     pub side_panel_width: f32,
+    /// Height of the terminal with the workspace's shell.
+    pub shell_panel_height: f32,
     /// A desktop notification when a session finishes or waits for the user.
     pub notifications: bool,
     /// `None` in configurations from before the choice existed; filled in
@@ -83,6 +85,7 @@ impl Default for Config {
             terminal_font: String::new(),
             language: String::new(),
             side_panel_width: 360.0,
+            shell_panel_height: 240.0,
             notifications: true,
             update_source: Some(UpdateSource::Github),
             update_server: String::new(),
@@ -109,6 +112,7 @@ impl Config {
         self.terminal_font_size = self.terminal_font_size.clamp(MIN_FONT_SIZE, MAX_FONT_SIZE);
         self.scroll_speed = self.scroll_speed.clamp(MIN_SCROLL_SPEED, MAX_SCROLL_SPEED);
         self.side_panel_width = self.side_panel_width.clamp(220.0, 900.0);
+        self.shell_panel_height = self.shell_panel_height.clamp(120.0, 2000.0);
         self.update_server = self.update_server.trim().to_owned();
         if self.update_source.is_none() {
             // Older configurations: a server that was set stays in use.

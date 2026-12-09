@@ -243,18 +243,22 @@ impl App {
     fn on_remote_event(self: &Rc<Self>, host: &str, event: ConnectionEvent) {
         match event {
             ConnectionEvent::Agent(event) => {
+                // Exits carry only the terminal's key: every window of the
+                // host looks whether the terminal is one of its own.
                 let target = match &event {
                     Event::Session { workspace, .. }
                     | Event::Tree { workspace, .. }
                     | Event::Hook { workspace, .. } => Some(workspace.clone()),
                     Event::Exited { .. } => None,
                 };
-                let Some(target) = target else { return };
                 for window in self.remote_windows(host) {
-                    if window
-                        .remote()
-                        .is_some_and(|remote| remote.agent_id == target)
-                    {
+                    let wanted = match &target {
+                        Some(target) => window
+                            .remote()
+                            .is_some_and(|remote| &remote.agent_id == target),
+                        None => true,
+                    };
+                    if wanted {
                         window.on_agent_event(event.clone());
                     }
                 }

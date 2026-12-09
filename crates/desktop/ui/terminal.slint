@@ -1,3 +1,5 @@
+import { ToolButton } from "widgets.slint";
+import { ShellTab } from "types.slint";
 import { Theme } from "theme.slint";
 
 // Shows a frame rendered in Rust and forwards keyboard and mouse input.
@@ -94,5 +96,142 @@ export component TerminalArea inherits Rectangle {
         y: (root.height - self.height) * (1 - root.scroll-offset / root.scroll-history);
         border-radius: 2px;
         background: root.scroll-offset > 0 ? #ffffff60 : #ffffff28;
+    }
+}
+
+// The workspace's shells under the Claude Code terminal: tabs with their
+// actions, and the terminal of the chosen one.
+export component ShellPanel inherits Rectangle {
+    in property <string> label;
+    in property <[ShellTab]> tabs;
+    in property <int> active-tab;
+    // Empty while the chosen shell runs; otherwise how it ended.
+    in property <string> exit-text;
+    in property <image> frame;
+    in property <int> scroll-offset;
+    in property <int> scroll-history;
+    in property <int> scroll-screen;
+    in property <bool> link-hover;
+    out property <bool> focused: area.focused;
+
+    callback key(text: string, control: bool, alt: bool, shift: bool, meta: bool) -> bool;
+    callback pointer(kind: int, button: int, x: length, y: length, control: bool, alt: bool, shift: bool);
+    callback scrolled(delta-y: length, x: length, y: length, control: bool, shift: bool);
+    callback geometry(width: length, height: length);
+    callback focus-changed(focused: bool);
+    callback hover(x: length, y: length);
+    callback select-tab(index: int);
+    callback close-tab(index: int);
+    callback new-tab();
+    callback hide();
+    callback kill();
+    callback restart();
+
+    public function focus-terminal() {
+        area.focus-terminal();
+    }
+
+    background: Theme.surface-alt;
+
+    VerticalLayout {
+        Rectangle {
+            height: Theme.base * 2.2;
+            HorizontalLayout {
+                padding-left: Theme.base * 0.4;
+                padding-right: Theme.base * 0.4;
+                spacing: Theme.base * 0.3;
+                for tab[index] in root.tabs: Rectangle {
+                    y: (parent.height - self.height) / 2;
+                    height: Theme.base * 1.7;
+                    width: tab-row.preferred-width;
+                    border-radius: Theme.radius;
+                    background: index == root.active-tab ? Theme.surface-hover : tab-touch.has-hover ? Theme.surface : transparent;
+                    tab-touch := TouchArea {
+                        clicked => { root.select-tab(index); }
+                    }
+                    tab-row := HorizontalLayout {
+                        padding-left: Theme.base * 0.6;
+                        padding-right: Theme.base * 0.3;
+                        spacing: Theme.base * 0.3;
+                        Text {
+                            text: @tr("Terminal {}", tab.number) + (tab.exited ? " ·" : "");
+                            color: index == root.active-tab ? Theme.text : Theme.text-muted;
+                            font-size: Theme.font-size-small;
+                            vertical-alignment: center;
+                        }
+                        Rectangle {
+                            width: Theme.base * 1.2;
+                            close-touch := TouchArea {
+                                clicked => { root.close-tab(index); }
+                            }
+                            Text {
+                                text: "✕";
+                                color: close-touch.has-hover ? Theme.text : Theme.text-muted;
+                                font-size: Theme.font-size-small;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+                ToolButton {
+                    y: (parent.height - self.height) / 2;
+                    text: "+";
+                    tooltip: @tr("Another shell");
+                    clicked => { root.new-tab(); }
+                }
+                Text {
+                    text: root.label;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-size-small;
+                    vertical-alignment: center;
+                    horizontal-alignment: right;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                if root.exit-text != "": Text {
+                    text: root.exit-text;
+                    color: Theme.warning;
+                    font-size: Theme.font-size-small;
+                    vertical-alignment: center;
+                }
+                if root.exit-text != "": ToolButton {
+                    y: (parent.height - self.height) / 2;
+                    text: @tr("Start again");
+                    clicked => { root.restart(); }
+                }
+                if root.exit-text == "" && root.tabs.length > 0: ToolButton {
+                    y: (parent.height - self.height) / 2;
+                    text: @tr("End");
+                    tooltip: @tr("Ends the shell and everything it runs.");
+                    clicked => { root.kill(); }
+                }
+                ToolButton {
+                    y: (parent.height - self.height) / 2;
+                    text: @tr("Hide");
+                    tooltip: @tr("Hides the terminal; the shells keep running (Ctrl+Shift+T).");
+                    clicked => { root.hide(); }
+                }
+            }
+        }
+        area := TerminalArea {
+            frame: root.frame;
+            scroll-offset: root.scroll-offset;
+            scroll-history: root.scroll-history;
+            scroll-screen: root.scroll-screen;
+            link-hover: root.link-hover;
+            key(text, control, alt, shift, meta) => {
+                return root.key(text, control, alt, shift, meta);
+            }
+            pointer(kind, button, x, y, control, alt, shift) => {
+                root.pointer(kind, button, x, y, control, alt, shift);
+            }
+            scrolled(dy, x, y, control, shift) => {
+                root.scrolled(dy, x, y, control, shift);
+            }
+            geometry(w, h) => { root.geometry(w, h); }
+            focus-changed(focused) => { root.focus-changed(focused); }
+            hover(x, y) => { root.hover(x, y); }
+        }
     }
 }

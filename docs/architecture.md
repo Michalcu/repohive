@@ -77,6 +77,10 @@ See [remote.md](remote.md) for what the user sees and the security measures. In 
 - `infrastructure::snapshot` turns an emulator's grid and modes into bytes and back.
 - `desktop::host::Host` is what a workspace window asks for the overview, diffs, commits,
   transcripts and titles: computed here for a local workspace, by the agent for a remote one.
+- The shells below the session share a second `TerminalView` in the window, which shows the
+  chosen tab. Locally each is a `Terminal` started with `StartSpec { shell: true }` (the
+  user's login shell); remotely the agent starts it on `StartShell` under the key
+  `shell-<workspace>-<number>` and the window mirrors it like a session.
 - `desktop::remote` keeps one connection per host, routes agent events to windows and
   reconnects.
 - `agent::daemon` owns terminals and clients. Each client has a bounded queue; a client that

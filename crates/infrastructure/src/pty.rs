@@ -14,6 +14,8 @@ pub struct StartSpec {
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
     pub dir: PathBuf,
+    /// The user's interactive shell instead of `command`.
+    pub shell: bool,
     pub cols: u16,
     pub rows: u16,
 }
@@ -22,7 +24,11 @@ pub struct StartSpec {
 /// an app started from a desktop environment does not inherit the PATH that
 /// the user's shell profile sets up.
 pub fn command_builder(spec: &StartSpec) -> CommandBuilder {
-    let mut builder = platform_builder(spec);
+    let mut builder = if spec.shell {
+        shell_builder()
+    } else {
+        platform_builder(spec)
+    };
     builder.cwd(&spec.dir);
     builder.env("TERM", "xterm-256color");
     builder.env("COLORTERM", "truecolor");
@@ -33,11 +39,45 @@ pub fn command_builder(spec: &StartSpec) -> CommandBuilder {
 }
 
 #[cfg(unix)]
-fn platform_builder(spec: &StartSpec) -> CommandBuilder {
-    let shell = std::env::var("SHELL")
+fn user_shell() -> String {
+    std::env::var("SHELL")
         .ok()
-        .filter(|shell| !shell.trim().is_empty())
-        .unwrap_or_else(|| "/bin/sh".to_owned());
+        .filter(|shell| shell.starts_with('/'))
+        .unwrap_or_else(|| "/bin/sh".to_owned())
+}
+
+/// The user's shell for typing commands: a login shell, so that it sets up
+/// the same environment as a terminal of the desktop would.
+#[cfg(unix)]
+fn shell_builder() -> CommandBuilder {
+    let mut builder = CommandBuilder::new(user_shell());
+    builder.arg("-l");
+    builder.arg("-i");
+    builder
+}
+
+#[cfg(windows)]
+fn shell_builder() -> CommandBuilder {
+    let powershell = std::env::var_os("SystemRoot")
+        .map(|root| {
+            std::path::Path::new(&root).join("System32\\WindowsPowerShell\\v1.0\\powershell.exe")
+        })
+        .filter(|path| path.is_file());
+    match powershell {
+        Some(path) => {
+            let mut builder = CommandBuilder::new(path);
+            builder.arg("-NoLogo");
+            builder
+        }
+        None => {
+            CommandBuilder::new(std::env::var("ComSpec").unwrap_or_else(|_| "cmd.exe".to_owned()))
+        }
+    }
+}
+
+#[cfg(unix)]
+fn platform_builder(spec: &StartSpec) -> CommandBuilder {
+    let shell = user_shell();
     let mut builder = CommandBuilder::new(shell);
     builder.arg("-l");
     builder.arg("-c");
@@ -81,6 +121,7 @@ mod tests {
             args: vec!["--settings".into(), "/tmp/a b/settings.json".into()],
             env: vec![],
             dir: "/tmp".into(),
+            shell: false,
             cols: 80,
             rows: 24,
         };
@@ -91,5 +132,25 @@ mod tests {
             .collect();
         assert_eq!(argv[1..4], ["-l", "-c", "exec claude \"$@\""]);
         assert_eq!(argv[5..], ["--settings", "/tmp/a b/settings.json"]);
+    }
+
+    #[test]
+    fn shell_is_an_interactive_login_shell() {
+        let spec = StartSpec {
+            command: "ignored".into(),
+            args: vec!["ignored".into()],
+            env: vec![],
+            dir: "/tmp".into(),
+            shell: true,
+            cols: 80,
+            rows: 24,
+        };
+        let argv: Vec<String> = command_builder(&spec)
+            .get_argv()
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert!(argv[0].starts_with('/'), "{argv:?}");
+        assert_eq!(argv[1..], ["-l", "-i"]);
     }
 }

@@ -14,7 +14,6 @@ use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, SyncSender, TryRecvError, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex};
@@ -25,8 +24,8 @@ use infrastructure::pty::StartSpec;
 use infrastructure::snapshot::{SNAPSHOT_HISTORY, ScreenSnapshot};
 use infrastructure::terminal::{GridSize, Terminal, TerminalListener};
 use protocol::{
-    AgentMessage, ClientMessage, Event, Frame, PROTOCOL_VERSION, Request, Response, StartTerminal,
-    TerminalInfo, read_frame, write_frame,
+    AgentMessage, ClientMessage, Event, Frame, PROTOCOL_VERSION, Request, Response, TerminalInfo,
+    read_frame, write_frame,
 };
 
 use crate::paths::{AgentPaths, uid};
@@ -376,10 +375,12 @@ impl Daemon {
             | Request::Branches { .. }
             | Request::Transcripts { .. }
             | Request::Title { .. } => self.answer_slow(request)?,
-            Request::Start(start) => {
-                self.start(start)?;
-                Response::Done
-            }
+            Request::StartShell {
+                workspace,
+                shell,
+                cols,
+                rows,
+            } => self.start_shell(&workspace, shell, cols, rows)?,
             Request::Attach { key } => {
                 let terminal = self
                     .terminals
@@ -482,25 +483,18 @@ impl Daemon {
         })
     }
 
-    pub(crate) fn start(self: &Arc<Self>, start: StartTerminal) -> anyhow::Result<()> {
+    /// Starts a terminal unless one with the key runs already.
+    pub(crate) fn start(self: &Arc<Self>, key: &str, spec: StartSpec) -> anyhow::Result<()> {
         let mut terminals = self.terminals.lock().expect("terminals poisoned");
-        if let Some(entry) = terminals.get(&start.key)
+        if let Some(entry) = terminals.get(key)
             && entry.exit_code.is_none()
         {
             return Ok(());
         }
-        let spec = StartSpec {
-            command: start.command,
-            args: start.args,
-            env: start.env,
-            dir: PathBuf::from(&start.dir),
-            cols: start.cols,
-            rows: start.rows,
-        };
         let listener: Arc<dyn TerminalListener> = self.clone();
-        let terminal = Terminal::spawn(&start.key, &spec, listener)?;
+        let terminal = Terminal::spawn(key, &spec, listener)?;
         terminals.insert(
-            start.key,
+            key.to_owned(),
             Entry {
                 terminal: Arc::new(terminal),
                 exit_code: None,

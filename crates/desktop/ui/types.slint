@@ -76,6 +76,12 @@ export struct DiffRow {
     new: string,
 }
 
+// A tab of the shell terminal.
+export struct ShellTab {
+    number: int,
+    exited: bool,
+}
+
 export struct RemoteDir {
     name: string,
     repository: bool,

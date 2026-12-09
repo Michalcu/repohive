@@ -171,6 +171,10 @@ export global Texts {
         return detail;
     }
 
+    public pure function shell-exited(code: int) -> string {
+        return @tr("The shell ended (code {})", code);
+    }
+
     public pure function remote-status(code: string, host: string) -> string {
         if code == "connect" {
             return @tr("Connecting to {}…", host);

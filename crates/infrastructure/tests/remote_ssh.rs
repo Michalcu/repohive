@@ -16,7 +16,7 @@ use infrastructure::remote::ssh::{self, SshOptions, SshTarget, Stage};
 use infrastructure::terminal::alacritty_terminal::grid::Dimensions;
 use infrastructure::terminal::alacritty_terminal::index::{Column, Line};
 use infrastructure::terminal::{GridSize, Terminal, TerminalListener};
-use protocol::{Request, Response, StartTerminal};
+use protocol::{Request, Response, shell_key};
 
 struct Quiet;
 impl TerminalListener for Quiet {
@@ -104,16 +104,19 @@ fn installs_connects_and_reattaches() {
     };
     assert!(!info.home.is_empty());
 
-    let key = format!("ssh-it-{}", std::process::id());
-    let start = Request::Start(StartTerminal {
-        key: key.clone(),
-        command: "sh".into(),
-        args: Vec::new(),
-        env: vec![("PS1".into(), "$ ".into())],
-        dir: info.home.clone(),
+    let open = Request::OpenWorkspace {
+        path: info.home.clone(),
+    };
+    let Ok(Response::Workspace(workspace)) = client.call(open, Duration::from_secs(10)) else {
+        panic!("not opened");
+    };
+    let key = shell_key(&workspace.id, 1);
+    let start = Request::StartShell {
+        workspace: workspace.id.clone(),
+        shell: 1,
         cols: 50,
         rows: 10,
-    });
+    };
     assert_eq!(
         client.call(start, Duration::from_secs(10)),
         Ok(Response::Done)

@@ -20,6 +20,10 @@ repositories at once. It works just as well with a single repository or a folder
 - **A real terminal per session.** Each session is a pseudo-terminal running `claude` in the
   workspace folder, with colors, mouse support, 10 000 lines of history and a terminal renderer
   of its own. Switching sessions never loses output.
+- **Shells next to Claude.** Ctrl+Shift+T (or Ctrl+`) opens a terminal with your shell in the
+  workspace folder below the session, for the odd `npm install` or `ls`; + adds more shells as
+  tabs. On a remote workspace they run on the server and keep running when the connection
+  drops.
 - **Session state** from Claude Code hooks: not started, ready, waiting for you, working,
   finished in background, ended. States differ by shape and text, not only by color. The
   terminal header shows the session ID (a click copies it), model, effort, context use (with a
@@ -114,6 +118,8 @@ prompt, `edit <path>` to simulate an edit and `exit` to end it.
 | Ctrl+Shift+C / V | terminal | copy / paste |
 | Ctrl+Shift+G | terminal | git overview filtered to this session |
 | Shift+Enter | terminal | new line in the Claude Code prompt |
+| Ctrl+Shift+T or Ctrl+` | anywhere | open the shell terminal, move to it, or hide it |
+| ↑ / ↓ | shell splitter | resize the shell terminal |
 | click | terminal | open a link (plain addresses and OSC 8 links) |
 
 Ctrl+C always goes to the terminal.

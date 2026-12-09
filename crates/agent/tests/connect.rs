@@ -21,8 +21,8 @@ use infrastructure::terminal::alacritty_terminal::index::{Column, Line};
 use infrastructure::terminal::alacritty_terminal::term::{Config, Term};
 use infrastructure::terminal::alacritty_terminal::vte::ansi::Processor;
 use protocol::{
-    AgentMessage, ClientMessage, Frame, PROTOCOL_VERSION, Request, Response, StartTerminal,
-    read_frame, read_handshake, write_frame,
+    AgentMessage, ClientMessage, Frame, PROTOCOL_VERSION, Request, Response, read_frame,
+    read_handshake, shell_key, write_frame,
 };
 
 type Mirror = Term<VoidListener>;
@@ -283,9 +283,8 @@ fn terminals_outlive_connections() {
     let state = state_dir("terminals");
     let _ = std::fs::remove_dir_all(&state);
     let _cleanup = Cleanup(state.clone());
-    let key = format!("it-{}", std::process::id());
 
-    let mut first = Connection::open(true, &state, &[]);
+    let mut first = Connection::open(true, &state, &[("SHELL", "/bin/sh")]);
     if std::env::var("REPOHIVE_AGENT_SSH").is_err() {
         assert!(
             first.skipped.contains("Welcome!"),
@@ -323,19 +322,21 @@ fn terminals_outlive_connections() {
             .unwrap_or(info.home.clone())
     );
 
-    let start = StartTerminal {
-        key: key.clone(),
-        command: "sh".into(),
-        args: Vec::new(),
-        env: vec![("PS1".into(), "$ ".into())],
-        dir: info.home.clone(),
+    // The workspace's shell: the user's login shell in the folder.
+    let Ok(Response::Workspace(workspace)) = first.request(Request::OpenWorkspace {
+        path: info.home.clone(),
+    }) else {
+        panic!("not opened");
+    };
+    assert!(workspace.shells.is_empty());
+    let key = shell_key(&workspace.id, 1);
+    let start = Request::StartShell {
+        workspace: workspace.id.clone(),
+        shell: 1,
         cols: 60,
         rows: 12,
     };
-    assert_eq!(
-        first.request(Request::Start(start.clone())),
-        Ok(Response::Done)
-    );
+    assert_eq!(first.request(start.clone()), Ok(Response::Done));
     let channel = attach(&mut first, &key);
     first.type_text(channel, "echo hello-$((40+2))\r");
     first.wait_for_line(channel, "hello-42");
@@ -346,13 +347,19 @@ fn terminals_outlive_connections() {
     first.close();
     std::thread::sleep(Duration::from_secs(2));
 
-    let mut second = Connection::open(false, &state, &[]);
+    let mut second = Connection::open(false, &state, &[("SHELL", "/bin/sh")]);
     let Ok(Response::Terminals { terminals }) = second.request(Request::ListTerminals) else {
         panic!("no terminals");
     };
     assert!(terminals.iter().any(|t| t.key == key && t.running));
-    // Starting again leaves the running terminal alone.
-    assert_eq!(second.request(Request::Start(start)), Ok(Response::Done));
+    let Ok(Response::Workspace(again)) = second.request(Request::OpenWorkspace {
+        path: info.home.clone(),
+    }) else {
+        panic!("not reopened");
+    };
+    assert_eq!(again.shells, [1]);
+    // Starting again leaves the running shell alone.
+    assert_eq!(second.request(start), Ok(Response::Done));
     let channel = attach(&mut second, &key);
     second.wait_for_line(channel, "away-42");
     second.wait_for_line(channel, "hello-42");

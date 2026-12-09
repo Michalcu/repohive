@@ -35,8 +35,9 @@ Workspaces on other computers are reached over the system's OpenSSH client; see
 | A tampered or broken agent upload | The agent ships inside the signed packages and is checked by SHA-256 after upload; its folders must belong to the user and not be writable by others. |
 | Leaked passwords | None are stored; ssh asks through a dialog and only ssh gets the answer. |
 
-The agent can only do what RepoHive needs: read-only git inside open workspaces, start the
-session command, read folders and transcripts, and keep pasted images (PNG only, at most
+The agent can only do what RepoHive needs: read-only git inside open workspaces, start Claude
+Code with the session command and your login shell in the workspace folder, read folders and
+transcripts, and keep pasted images (PNG only, at most
 10 MB, under a name it picks) in its private folder. It has no request to run arbitrary commands
 or write files. Anyone with SSH access to your account has a shell anyway; these limits keep
 mistakes in the app from changing anything.

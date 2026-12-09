@@ -74,6 +74,31 @@ impl TerminalListener for Listener {
     }
 }
 
+/// Which terminal of the window: the Claude Code session or the shell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pane {
+    Claude,
+    Shell,
+}
+
+/// One of the workspace's shells, a tab of the panel.
+struct ShellTab {
+    number: u32,
+    terminal: Option<Arc<Terminal>>,
+    /// How the shell ended; `None` while it runs or before it started.
+    exit: Option<i32>,
+}
+
+/// The workspace's shells.
+#[derive(Default)]
+struct ShellState {
+    tabs: Vec<ShellTab>,
+    active: usize,
+    /// The number of the next new shell.
+    next: u32,
+    focused: bool,
+}
+
 #[derive(Default)]
 struct GitState {
     overview: Option<Arc<Overview>>,
@@ -118,6 +143,11 @@ pub struct Workspace {
     sessions: SessionStore,
     window: WorkspaceWindow,
     view: RefCell<TerminalView>,
+    shell_view: RefCell<TerminalView>,
+    shell: RefCell<ShellState>,
+    /// Shells of a remote workspace that ran at the agent when it opened,
+    /// shown when the panel opens.
+    remote_shells: RefCell<Vec<u32>>,
     terminals: RefCell<HashMap<String, Arc<Terminal>>>,
     tracker: RefCell<Tracker>,
     host: Host,
@@ -172,6 +202,12 @@ impl Workspace {
                 &config.terminal_font,
                 config.terminal_font_size as f32,
             )),
+            shell_view: RefCell::new(TerminalView::new(
+                &config.terminal_font,
+                config.terminal_font_size as f32,
+            )),
+            shell: RefCell::new(ShellState::default()),
+            remote_shells: RefCell::new(Vec::new()),
             terminals: RefCell::new(HashMap::new()),
             tracker: RefCell::new(Tracker::default()),
             host,
@@ -235,16 +271,23 @@ impl Workspace {
     /// their computer and are only no longer mirrored.
     pub fn kill_all(&self) {
         self.closed.set(true);
+        let shell: Vec<Arc<Terminal>> = self
+            .shell
+            .borrow_mut()
+            .tabs
+            .iter_mut()
+            .filter_map(|tab| tab.terminal.take())
+            .collect();
         match self.host.remote() {
             Some(remote) => {
                 if let Some(client) = remote.client() {
-                    for terminal in self.terminals.borrow().values() {
+                    for terminal in self.terminals.borrow().values().chain(shell.iter()) {
                         client.detach(terminal);
                     }
                 }
             }
             None => {
-                for terminal in self.terminals.borrow().values() {
+                for terminal in self.terminals.borrow().values().chain(shell.iter()) {
                     terminal.kill();
                 }
             }
@@ -274,9 +317,17 @@ impl Workspace {
             .global::<crate::Theme>()
             .set_mono_font(util::mono_font().into());
         self.window.set_side_width(config.side_panel_width);
-        let mut view = self.view.borrow_mut();
-        view.set_font(&config.terminal_font, config.terminal_font_size as f32);
-        view.scroll_speed = config.scroll_speed;
+        self.window.set_shell_height(config.shell_panel_height);
+        let label = match self.host.remote() {
+            Some(remote) => format!("{}:{}", remote.host, self.path.display()),
+            None => self.path_text.clone(),
+        };
+        self.window.set_shell_label(label.into());
+        for view in [&self.view, &self.shell_view] {
+            let mut view = view.borrow_mut();
+            view.set_font(&config.terminal_font, config.terminal_font_size as f32);
+            view.scroll_speed = config.scroll_speed;
+        }
     }
 
     fn display_name(&self, item: &Session) -> SharedString {
@@ -449,7 +500,7 @@ impl Workspace {
                 if let Some(ws) = weak.upgrade()
                     && let Some(item) = ws.sessions.find(&key)
                 {
-                    ws.handle_request(Request::Copy(item.claude_id));
+                    ws.handle_request(Pane::Claude, Request::Copy(item.claude_id));
                 }
             }
         });
@@ -467,105 +518,134 @@ impl Workspace {
             }
         });
 
-        window.on_key({
+        for pane in [Pane::Claude, Pane::Shell] {
+            let on_key = {
+                let weak = weak.clone();
+                move |text: SharedString, control, alt, shift, meta| {
+                    weak.upgrade().is_some_and(|ws| {
+                        let modifiers = Modifiers {
+                            control,
+                            alt,
+                            shift,
+                            meta,
+                        };
+                        ws.pane_key(pane, &text, modifiers)
+                    })
+                }
+            };
+            let on_pointer = {
+                let weak = weak.clone();
+                move |kind, button, x, y, control, alt, shift| {
+                    if let Some(ws) = weak.upgrade() {
+                        ws.pane_pointer(pane, kind, button, x, y, control, alt, shift);
+                    }
+                }
+            };
+            let on_scrolled = {
+                let weak = weak.clone();
+                move |dy, x, y, control, shift| {
+                    if let Some(ws) = weak.upgrade() {
+                        let modifiers = Modifiers {
+                            control,
+                            shift,
+                            ..Default::default()
+                        };
+                        ws.pane_view(pane).borrow_mut().scroll(dy, x, y, modifiers);
+                    }
+                }
+            };
+            let on_geometry = {
+                let weak = weak.clone();
+                move |width, height| {
+                    if let Some(ws) = weak.upgrade() {
+                        let scale = ws.window.window().scale_factor();
+                        // A collapsed area must not shrink running programs.
+                        if width >= 40.0 && height >= 20.0 {
+                            ws.pane_view(pane)
+                                .borrow_mut()
+                                .set_geometry(width, height, scale);
+                        }
+                    }
+                }
+            };
+            let on_hover = {
+                let weak = weak.clone();
+                move |x, y| {
+                    if let Some(ws) = weak.upgrade() {
+                        let over_link = ws.pane_view(pane).borrow_mut().hover(x, y);
+                        match pane {
+                            Pane::Claude => ws.window.set_terminal_link_hover(over_link),
+                            Pane::Shell => ws.window.set_shell_link_hover(over_link),
+                        }
+                    }
+                }
+            };
+            let on_focus = {
+                let weak = weak.clone();
+                move |focused| {
+                    if let Some(ws) = weak.upgrade() {
+                        ws.pane_view(pane).borrow_mut().set_focused(focused);
+                        if pane == Pane::Shell {
+                            ws.shell.borrow_mut().focused = focused;
+                        }
+                    }
+                }
+            };
+            match pane {
+                Pane::Claude => {
+                    window.on_key(on_key);
+                    window.on_pointer(on_pointer);
+                    window.on_scrolled(on_scrolled);
+                    window.on_geometry(on_geometry);
+                    window.on_terminal_hover(on_hover);
+                    window.on_focus_changed(on_focus);
+                }
+                Pane::Shell => {
+                    window.on_shell_key(on_key);
+                    window.on_shell_pointer(on_pointer);
+                    window.on_shell_scrolled(on_scrolled);
+                    window.on_shell_geometry(on_geometry);
+                    window.on_shell_hover(on_hover);
+                    window.on_shell_focus_changed(on_focus);
+                }
+            }
+        }
+        window.on_shell_toggle(with!(weak, |ws| {
+            if ws.window.get_shell_visible() {
+                ws.hide_shell();
+            } else {
+                ws.show_shell();
+            }
+        }));
+        window.on_shell_shortcut(with!(weak, |ws| ws.shell_shortcut(Pane::Claude)));
+        window.on_shell_kill(with!(weak, |ws| ws.kill_shell()));
+        window.on_shell_new_tab(with!(weak, |ws| ws.new_shell()));
+        window.on_shell_select_tab({
             let weak = weak.clone();
-            move |text, control, alt, shift, meta| {
-                let Some(ws) = weak.upgrade() else {
-                    return false;
-                };
-                if control && shift && (text.eq_ignore_ascii_case("g") || text.as_str() == "\u{7}")
+            move |index| {
+                if let Some(ws) = weak.upgrade() {
+                    ws.select_shell(index.max(0) as usize);
+                    ws.window.invoke_focus_shell();
+                }
+            }
+        });
+        window.on_shell_close_tab({
+            let weak = weak.clone();
+            move |index| {
+                if let Some(ws) = weak.upgrade() {
+                    ws.close_shell(index.max(0) as usize);
+                }
+            }
+        });
+        window.on_shell_restart(with!(weak, |ws| ws.restart_shell()));
+        window.on_shell_resized({
+            let weak = weak.clone();
+            move |height| {
+                if let Some(ws) = weak.upgrade()
+                    && let Some(app) = ws.app()
                 {
-                    ws.open_git_for_active();
-                    return true;
-                }
-                if control && shift && !alt {
-                    let up = text.as_str() == char::from(slint::platform::Key::UpArrow).to_string();
-                    let down =
-                        text.as_str() == char::from(slint::platform::Key::DownArrow).to_string();
-                    if up || down {
-                        ws.select_neighbour(if up { -1 } else { 1 });
-                        return true;
-                    }
-                }
-                let (handled, request) = ws.view.borrow_mut().key(
-                    &text,
-                    Modifiers {
-                        control,
-                        alt,
-                        shift,
-                        meta,
-                    },
-                );
-                ws.handle_request(request);
-                handled
-            }
-        });
-        window.on_pointer({
-            let weak = weak.clone();
-            move |kind, button, x, y, control, alt, shift| {
-                let Some(ws) = weak.upgrade() else { return };
-                let kind = match kind {
-                    0 => MouseKind::Press,
-                    1 => MouseKind::Release,
-                    _ => MouseKind::Motion,
-                };
-                let button = match button {
-                    0 => Some(MouseButton::Left),
-                    1 => Some(MouseButton::Middle),
-                    2 => Some(MouseButton::Right),
-                    _ => None,
-                };
-                let modifiers = Modifiers {
-                    control,
-                    alt,
-                    shift,
-                    meta: false,
-                };
-                let request = ws.view.borrow_mut().pointer(kind, button, x, y, modifiers);
-                ws.handle_request(request);
-            }
-        });
-        window.on_scrolled({
-            let weak = weak.clone();
-            move |dy, x, y, control, shift| {
-                if let Some(ws) = weak.upgrade() {
-                    let modifiers = Modifiers {
-                        control,
-                        shift,
-                        ..Default::default()
-                    };
-                    ws.view.borrow_mut().scroll(dy, x, y, modifiers);
-                }
-            }
-        });
-        window.on_geometry({
-            let weak = weak.clone();
-            move |width, height| {
-                if let Some(ws) = weak.upgrade() {
-                    let scale = ws.window.window().scale_factor();
-                    // A collapsed area must not shrink running programs.
-                    if width >= 40.0 && height >= 20.0 {
-                        ws.view.borrow_mut().set_geometry(width, height, scale);
-                    }
-                }
-            }
-        });
-        window.on_terminal_hover({
-            let weak = weak.clone();
-            move |x, y| {
-                if let Some(ws) = weak.upgrade() {
-                    let over_link = ws.view.borrow_mut().hover(x, y);
-                    if ws.window.get_terminal_link_hover() != over_link {
-                        ws.window.set_terminal_link_hover(over_link);
-                    }
-                }
-            }
-        });
-        window.on_focus_changed({
-            let weak = weak.clone();
-            move |focused| {
-                if let Some(ws) = weak.upgrade() {
-                    ws.view.borrow_mut().set_focused(focused);
+                    app.config.borrow_mut().shell_panel_height = height;
+                    app.save_config();
                 }
             }
         });
@@ -829,7 +909,7 @@ impl Workspace {
         });
     }
 
-    fn handle_request(&self, request: Request) {
+    fn handle_request(&self, pane: Pane, request: Request) {
         let Some(app) = self.app() else { return };
         match request {
             Request::None => {}
@@ -839,17 +919,378 @@ impl Workspace {
                 }
             }
             Request::Paste => match app.with_clipboard(|clipboard| clipboard.get_text()) {
-                Ok(Ok(text)) => self.view.borrow_mut().paste(&text),
+                Ok(Ok(text)) => self.pane_view(pane).borrow_mut().paste(&text),
                 Ok(Err(_)) => {}
                 Err(error) => self.show_error("clipboard", &error),
             },
-            Request::PasteImage => self.paste_image(),
+            Request::PasteImage => self.paste_image(pane),
             Request::OpenUrl(url) => {
                 if crate::terminal::is_web_link(&url) {
                     let _ = open::that_detached(url);
                 }
             }
         }
+    }
+
+    // ---- terminals of the window ----
+
+    fn pane_view(&self, pane: Pane) -> &RefCell<TerminalView> {
+        match pane {
+            Pane::Claude => &self.view,
+            Pane::Shell => &self.shell_view,
+        }
+    }
+
+    /// A key in one of the terminals. App shortcuts first, then the program.
+    fn pane_key(&self, pane: Pane, text: &str, modifiers: Modifiers) -> bool {
+        let Modifiers {
+            control,
+            alt,
+            shift,
+            ..
+        } = modifiers;
+        if control && ((shift && matches!(text, "t" | "T" | "\u{14}")) || text == "`") {
+            self.shell_shortcut(pane);
+            return true;
+        }
+        if pane == Pane::Shell && self.active_shell_ended() && matches!(text, "\n" | "\r") {
+            self.restart_shell();
+            return true;
+        }
+        if control && shift && (text.eq_ignore_ascii_case("g") || text == "\u{7}") {
+            self.open_git_for_active();
+            return true;
+        }
+        if control && shift && !alt {
+            let up = text == char::from(slint::platform::Key::UpArrow).to_string();
+            let down = text == char::from(slint::platform::Key::DownArrow).to_string();
+            if up || down {
+                self.select_neighbour(if up { -1 } else { 1 });
+                return true;
+            }
+        }
+        let (handled, request) = self.pane_view(pane).borrow_mut().key(text, modifiers);
+        self.handle_request(pane, request);
+        handled
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn pane_pointer(
+        &self,
+        pane: Pane,
+        kind: i32,
+        button: i32,
+        x: f32,
+        y: f32,
+        control: bool,
+        alt: bool,
+        shift: bool,
+    ) {
+        let kind = match kind {
+            0 => MouseKind::Press,
+            1 => MouseKind::Release,
+            _ => MouseKind::Motion,
+        };
+        let button = match button {
+            0 => Some(MouseButton::Left),
+            1 => Some(MouseButton::Middle),
+            2 => Some(MouseButton::Right),
+            _ => None,
+        };
+        let modifiers = Modifiers {
+            control,
+            alt,
+            shift,
+            meta: false,
+        };
+        let request = self
+            .pane_view(pane)
+            .borrow_mut()
+            .pointer(kind, button, x, y, modifiers);
+        self.handle_request(pane, request);
+    }
+
+    // ---- the shells ----
+
+    /// The terminal key of one of the shells; for a remote workspace the one
+    /// the agent uses.
+    fn shell_key(&self, number: u32) -> String {
+        match self.host.remote() {
+            Some(remote) => protocol::shell_key(&remote.agent_id, number),
+            None => format!("shell-{}-{number}", self.id),
+        }
+    }
+
+    /// The number of the shell a terminal key belongs to.
+    fn shell_of(&self, key: &str) -> Option<u32> {
+        match self.host.remote() {
+            Some(remote) => protocol::shell_of(&remote.agent_id, key),
+            None => protocol::shell_of(&self.id, key),
+        }
+    }
+
+    fn active_shell_key(&self) -> Option<String> {
+        let shells = self.shell.borrow();
+        let number = shells.tabs.get(shells.active)?.number;
+        drop(shells);
+        Some(self.shell_key(number))
+    }
+
+    /// Ctrl+Shift+T: opens the panel, moves the focus into it, or hides it
+    /// when it has the focus.
+    fn shell_shortcut(&self, from: Pane) {
+        if !self.window.get_shell_visible() {
+            self.show_shell();
+        } else if from == Pane::Shell || self.shell.borrow().focused {
+            self.hide_shell();
+        } else {
+            self.window.invoke_focus_shell();
+        }
+    }
+
+    fn show_shell(&self) {
+        self.window.set_shell_visible(true);
+        if self.shell.borrow().tabs.is_empty() {
+            // Shells that run at the agent come back as they were.
+            let running = std::mem::take(&mut *self.remote_shells.borrow_mut());
+            if running.is_empty() {
+                self.new_shell();
+            } else {
+                for number in running {
+                    self.add_shell_tab(number);
+                    let key = self.shell_key(number);
+                    self.attach_remote_to(&key, Pane::Shell);
+                }
+                self.select_shell(0);
+            }
+        }
+        self.shell_view.borrow_mut().mark_dirty();
+        self.focus_shell_soon();
+    }
+
+    /// The panel gets its size in the next layout pass.
+    fn focus_shell_soon(&self) {
+        let weak = self.app.clone();
+        let id = self.id.clone();
+        slint::Timer::single_shot(Duration::from_millis(30), move || {
+            if let Some(app) = weak.upgrade()
+                && let Some(ws) = app.workspaces.borrow().get(&id).cloned()
+            {
+                ws.window.invoke_focus_shell();
+            }
+        });
+    }
+
+    fn hide_shell(&self) {
+        self.window.set_shell_visible(false);
+        self.window.invoke_focus_terminal();
+    }
+
+    fn add_shell_tab(&self, number: u32) {
+        let mut shells = self.shell.borrow_mut();
+        shells.next = shells.next.max(number + 1);
+        shells.tabs.push(ShellTab {
+            number,
+            terminal: None,
+            exit: None,
+        });
+    }
+
+    /// A new tab with a new shell.
+    fn new_shell(&self) {
+        let number = {
+            let shells = self.shell.borrow();
+            shells.next.max(1)
+        };
+        self.add_shell_tab(number);
+        let index = self.shell.borrow().tabs.len() - 1;
+        self.select_shell(index);
+        self.start_shell(number);
+        self.focus_shell_soon();
+    }
+
+    /// Shows a tab's shell in the terminal.
+    fn select_shell(&self, index: usize) {
+        let terminal = {
+            let mut shells = self.shell.borrow_mut();
+            if index >= shells.tabs.len() {
+                return;
+            }
+            shells.active = index;
+            shells.tabs[index].terminal.clone()
+        };
+        self.shell_view.borrow_mut().attach(terminal);
+        self.refresh_shells();
+    }
+
+    /// Tabs, the chosen one and how its shell ended, for the panel.
+    fn refresh_shells(&self) {
+        let shells = self.shell.borrow();
+        let tabs: Vec<crate::ShellTab> = shells
+            .tabs
+            .iter()
+            .map(|tab| crate::ShellTab {
+                number: tab.number as i32,
+                exited: tab.exit.is_some(),
+            })
+            .collect();
+        let exit = shells.tabs.get(shells.active).and_then(|tab| tab.exit);
+        self.window.set_shell_active_tab(shells.active as i32);
+        drop(shells);
+        self.window
+            .set_shell_tabs(ModelRc::new(VecModel::from(tabs)));
+        let text = match exit {
+            Some(code) => self.window.global::<Texts>().invoke_shell_exited(code),
+            None => SharedString::new(),
+        };
+        self.window.set_shell_exit(text);
+        self.shell_view.borrow_mut().mark_dirty();
+    }
+
+    /// Starts a shell: here, or at the agent.
+    fn start_shell(&self, number: u32) {
+        let size = self.shell_view.borrow().grid_size();
+        let key = self.shell_key(number);
+        if let Some(remote) = self.host.remote() {
+            let request = ProtocolRequest::StartShell {
+                workspace: remote.agent_id.clone(),
+                shell: number,
+                cols: size.cols,
+                rows: size.rows,
+            };
+            let id = self.id.clone();
+            remote.request(request, move |result| {
+                post(move |app| {
+                    let Some(ws) = app.workspaces.borrow().get(&id).cloned() else {
+                        return;
+                    };
+                    match result {
+                        Ok(_) => ws.attach_remote_to(&key, Pane::Shell),
+                        Err(error) => ws.show_error("start-failed", &error),
+                    }
+                });
+            });
+            return;
+        }
+        let spec = StartSpec {
+            command: String::new(),
+            args: Vec::new(),
+            env: Vec::new(),
+            dir: self.path.clone(),
+            shell: true,
+            cols: size.cols,
+            rows: size.rows,
+        };
+        let listener = Arc::new(Listener {
+            workspace_id: self.id.clone(),
+            outputs: self.outputs.clone(),
+        });
+        match Terminal::spawn(&key, &spec, listener) {
+            Ok(terminal) => self.shell_terminal_ready(number, Arc::new(terminal)),
+            Err(error) => self.show_error("start-failed", &format!("{error:#}")),
+        }
+    }
+
+    /// A shell's terminal runs (here) or is mirrored (from the agent).
+    fn shell_terminal_ready(&self, number: u32, terminal: Arc<Terminal>) {
+        let active = {
+            let mut shells = self.shell.borrow_mut();
+            let active = shells.tabs.get(shells.active).map(|tab| tab.number);
+            let Some(tab) = shells.tabs.iter_mut().find(|tab| tab.number == number) else {
+                return;
+            };
+            tab.terminal = Some(terminal.clone());
+            tab.exit = None;
+            active == Some(number)
+        };
+        if active {
+            self.shell_view.borrow_mut().attach(Some(terminal));
+        }
+        self.refresh_shells();
+    }
+
+    /// Ends the chosen shell; its tab stays with how it ended.
+    fn kill_shell(&self) {
+        let terminal = {
+            let shells = self.shell.borrow();
+            shells
+                .tabs
+                .get(shells.active)
+                .and_then(|tab| tab.terminal.clone())
+        };
+        if let Some(terminal) = terminal {
+            terminal.kill();
+        }
+    }
+
+    /// Ends a tab's shell and removes the tab; the last one hides the panel.
+    fn close_shell(&self, index: usize) {
+        let tab = {
+            let mut shells = self.shell.borrow_mut();
+            if index >= shells.tabs.len() {
+                return;
+            }
+            let tab = shells.tabs.remove(index);
+            if shells.active >= shells.tabs.len() {
+                shells.active = shells.tabs.len().saturating_sub(1);
+            }
+            tab
+        };
+        if let Some(terminal) = tab.terminal {
+            terminal.kill();
+            if let Some(client) = self.host.remote().and_then(RemoteWorkspace::client) {
+                client.detach(&terminal);
+            }
+        }
+        if self.shell.borrow().tabs.is_empty() {
+            self.shell_view.borrow_mut().attach(None);
+            self.refresh_shells();
+            self.hide_shell();
+            return;
+        }
+        let active = self.shell.borrow().active;
+        self.select_shell(active);
+    }
+
+    /// Starts the chosen shell again after it ended.
+    fn restart_shell(&self) {
+        let number = {
+            let mut shells = self.shell.borrow_mut();
+            let active = shells.active;
+            let Some(tab) = shells.tabs.get_mut(active) else {
+                return;
+            };
+            if tab.exit.is_none() && tab.terminal.is_some() {
+                return;
+            }
+            tab.terminal = None;
+            tab.exit = None;
+            tab.number
+        };
+        self.shell_view.borrow_mut().attach(None);
+        self.refresh_shells();
+        self.start_shell(number);
+        self.window.invoke_focus_shell();
+    }
+
+    fn shell_exited(&self, number: u32, code: i32) {
+        {
+            let mut shells = self.shell.borrow_mut();
+            let Some(tab) = shells.tabs.iter_mut().find(|tab| tab.number == number) else {
+                return;
+            };
+            tab.exit = Some(code);
+        }
+        self.refresh_shells();
+    }
+
+    /// Whether the chosen shell ended.
+    fn active_shell_ended(&self) -> bool {
+        let shells = self.shell.borrow();
+        shells
+            .tabs
+            .get(shells.active)
+            .is_some_and(|tab| tab.exit.is_some())
     }
 
     /// Renders the active terminal when it printed something.
@@ -872,6 +1313,25 @@ impl Workspace {
             self.window.set_scroll_offset(offset as i32);
             self.window.set_scroll_history(history as i32);
             self.window.set_scroll_screen(screen as i32);
+        }
+        drop(view);
+        let mut shell = self.shell_view.borrow_mut();
+        shell.settle_resize();
+        if !self.window.get_shell_visible() {
+            return;
+        }
+        if self
+            .active_shell_key()
+            .is_some_and(|key| printed.contains(&key))
+        {
+            shell.mark_dirty();
+        }
+        if let Some(image) = shell.render() {
+            self.window.set_shell_frame(image);
+            let (offset, history, screen) = shell.scroll_state().unwrap_or((0, 0, 0));
+            self.window.set_shell_scroll_offset(offset as i32);
+            self.window.set_shell_scroll_history(history as i32);
+            self.window.set_shell_scroll_screen(screen as i32);
         }
     }
 
@@ -1012,6 +1472,7 @@ impl Workspace {
             // repeats the steps instead, so the speed can change at any time.
             env: vec![("CLAUDE_CODE_SCROLL_SPEED".to_owned(), "1".to_owned())],
             dir: self.path.clone(),
+            shell: false,
             cols: size.cols,
             rows: size.rows,
         };
@@ -1043,6 +1504,10 @@ impl Workspace {
     }
 
     fn on_exit(&self, key: &str, exit_code: i32) {
+        if let Some(number) = self.shell_of(key) {
+            self.shell_exited(number, exit_code);
+            return;
+        }
         self.tracker
             .borrow_mut()
             .exited(key, exit_code, SystemTime::now());
@@ -1310,6 +1775,9 @@ impl Workspace {
 
     /// Takes over the tree and session states the agent keeps.
     fn apply_remote(&self, info: WorkspaceInfo) {
+        if self.shell.borrow().tabs.is_empty() {
+            *self.remote_shells.borrow_mut() = info.shells.clone();
+        }
         if !info.tree.is_empty() {
             self.sessions.replace_document(&info.tree);
         }
@@ -1332,6 +1800,29 @@ impl Workspace {
         self.terminals.borrow_mut().clear();
         self.view.borrow_mut().attach(None);
         self.window.set_message(SharedString::new());
+        // The shells in tabs: mirrored again while they run there, the
+        // others ended while the connection was down.
+        let numbers: Vec<(u32, bool)> = self
+            .shell
+            .borrow_mut()
+            .tabs
+            .iter_mut()
+            .map(|tab| {
+                (
+                    tab.number,
+                    tab.terminal.take().is_some() && tab.exit.is_none(),
+                )
+            })
+            .collect();
+        self.shell_view.borrow_mut().attach(None);
+        for (number, was_running) in numbers {
+            if info.shells.contains(&number) {
+                let key = self.shell_key(number);
+                self.attach_remote_to(&key, Pane::Shell);
+            } else if was_running {
+                self.shell_exited(number, -1);
+            }
+        }
         self.apply_remote(info);
         if let Some(key) = self.active.borrow().clone()
             && self.tracker.borrow().status(&key).is_running()
@@ -1394,9 +1885,9 @@ impl Workspace {
     /// Ctrl+V in a remote terminal: an image in this computer's clipboard
     /// goes to the agent and its path is pasted for Claude Code; without an
     /// image the key goes through as usual.
-    fn paste_image(&self) {
+    fn paste_image(&self, pane: Pane) {
         let (Some(app), Some(remote)) = (self.app(), self.host.remote()) else {
-            self.view.borrow_mut().send(b"\x16");
+            self.pane_view(pane).borrow_mut().send(b"\x16");
             return;
         };
         let image = app.with_clipboard(|clipboard| {
@@ -1405,7 +1896,7 @@ impl Workspace {
                 .map(|image| (image.width, image.height, image.bytes.into_owned()))
         });
         let Ok(Ok((width, height, rgba))) = image else {
-            self.view.borrow_mut().send(b"\x16");
+            self.pane_view(pane).borrow_mut().send(b"\x16");
             return;
         };
         let link = remote.link.clone();
@@ -1418,7 +1909,7 @@ impl Workspace {
                         return;
                     };
                     match result {
-                        Ok(path) => ws.view.borrow_mut().paste(&format!("{path} ")),
+                        Ok(path) => ws.pane_view(pane).borrow_mut().paste(&format!("{path} ")),
                         Err(error) => ws.show_error("paste-image", &error),
                     }
                 });
@@ -1447,10 +1938,15 @@ impl Workspace {
 
     /// Mirrors the terminal of a session that runs on the agent.
     fn attach_remote(&self, key: &str) {
+        self.attach_remote_to(key, Pane::Claude);
+    }
+
+    /// Mirrors a terminal of the agent in one of the window's terminals.
+    fn attach_remote_to(&self, key: &str, pane: Pane) {
         let Some(client) = self.host.remote().and_then(RemoteWorkspace::client) else {
             return;
         };
-        let size = self.view.borrow().grid_size();
+        let size = self.pane_view(pane).borrow().grid_size();
         let listener = Arc::new(Listener {
             workspace_id: self.id.clone(),
             outputs: self.outputs.clone(),
@@ -1463,6 +1959,11 @@ impl Workspace {
                     return;
                 };
                 match result {
+                    Ok(terminal) if pane == Pane::Shell => {
+                        if let Some(number) = ws.shell_of(&key) {
+                            ws.shell_terminal_ready(number, terminal);
+                        }
+                    }
                     Ok(terminal) => {
                         ws.terminals
                             .borrow_mut()
@@ -1520,7 +2021,11 @@ impl Workspace {
                 };
                 self.after_hook(&event);
             }
-            Event::Exited { .. } => {}
+            Event::Exited { key, code } => {
+                if let Some(number) = self.shell_of(&key) {
+                    self.shell_exited(number, code);
+                }
+            }
         }
     }
 
