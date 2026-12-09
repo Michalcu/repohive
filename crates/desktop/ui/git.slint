@@ -71,7 +71,125 @@ export component ChangeList inherits Rectangle {
     callback file-action(action: string, repo: int, file: int);
     callback repo-toggled(repo: int);
     callback folder-toggled(key: string);
+    // Esc in the session's panel: back to the terminal.
+    callback leave();
     property <length> indent: Theme.base * 1.1;
+
+    // The keyboard cursor: an index into `rows`, never a group heading.
+    in-out property <int> cursor: -1;
+    // Each change of this value moves the keyboard into the list.
+    in property <int> focus-request;
+    changed focus-request => { root.focus-list(); }
+
+    public function focus-list() {
+        if root.cursor < 0 || root.cursor >= root.rows.length {
+            root.cursor = -1;
+            root.move(1);
+        }
+        keys.focus();
+    }
+
+    pure function row-height(kind: string) -> length {
+        return kind == "group" ? Theme.base * 2.2 : kind == "repo" ? Theme.base * 2.4 : Theme.base * 1.9;
+    }
+
+    function move(delta: int) {
+        if root.rows.length == 0 {
+            return;
+        }
+        let start = root.cursor < 0 || root.cursor >= root.rows.length ? (delta > 0 ? -1 : root.rows.length) : root.cursor;
+        let raw = start + delta;
+        let next = raw >= 0 && raw < root.rows.length && root.rows[raw].row-kind == "group" ? raw + delta : raw;
+        if next < 0 || next >= root.rows.length {
+            return;
+        }
+        root.cursor = next;
+        root.show-cursor();
+        // On the git page the diff follows the cursor.
+        if !root.side && root.rows[next].row-kind == "file" {
+            root.file-selected(root.rows[next].repo, root.rows[next].file);
+        }
+    }
+
+    // Scrolls the list so that the cursor row (and a heading above it) shows.
+    function show-cursor() {
+        if root.cursor < 0 || root.cursor >= root.rows.length {
+            return;
+        }
+        let row = root.rows[root.cursor];
+        let heading = root.cursor > 0 && root.rows[root.cursor - 1].row-kind == "group" ? Theme.base * 2.2 : 0px;
+        let top = row.top * Theme.base - heading;
+        let bottom = row.top * Theme.base + root.row-height(row.row-kind);
+        if top + list.content-y < 0 {
+            list.content-y = -top;
+        } else if bottom + list.content-y > list.visible-height {
+            list.content-y = list.visible-height - bottom;
+        }
+    }
+
+    function activate(row: GitRow) {
+        if row.row-kind == "file" {
+            root.file-selected(row.repo, row.file);
+        } else if row.row-kind == "folder" {
+            root.folder-toggled(row.detail);
+        } else if row.row-kind == "repo" && row.change-count > 0 {
+            root.repo-toggled(row.repo);
+        }
+    }
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.modifiers.control || event.modifiers.alt || event.modifiers.meta {
+                return reject;
+            }
+            if event.text == Key.UpArrow {
+                root.move(-1);
+                return accept;
+            }
+            if event.text == Key.DownArrow {
+                root.move(1);
+                return accept;
+            }
+            if event.text == Key.Home {
+                root.cursor = -1;
+                root.move(1);
+                return accept;
+            }
+            if event.text == Key.End {
+                root.cursor = -1;
+                root.move(-1);
+                return accept;
+            }
+            if event.text == Key.Escape && root.side {
+                root.leave();
+                return accept;
+            }
+            if root.cursor < 0 || root.cursor >= root.rows.length {
+                return reject;
+            }
+            let row = root.rows[root.cursor];
+            let folds = row.row-kind == "folder" || (row.row-kind == "repo" && row.change-count > 0);
+            if event.text == "\n" || event.text == " " {
+                root.activate(row);
+                return accept;
+            }
+            if event.text == Key.RightArrow {
+                if folds && !row.expanded {
+                    root.activate(row);
+                } else {
+                    root.move(1);
+                }
+                return accept;
+            }
+            if event.text == Key.LeftArrow {
+                if folds && row.expanded {
+                    root.activate(row);
+                }
+                return accept;
+            }
+            return reject;
+        }
+    }
 
     if root.rows.length == 0: Muted {
         x: Theme.base;
@@ -79,10 +197,16 @@ export component ChangeList inherits Rectangle {
         width: parent.width - 2 * Theme.base;
         text: root.empty-text;
     }
-    ListView {
-        for row in root.rows: Rectangle {
-            height: row.row-kind == "group" ? Theme.base * 2.2 : row.row-kind == "repo" ? Theme.base * 2.4 : Theme.base * 1.9;
-            background: row.selected ? Theme.selection : file-touch.has-hover && row.row-kind != "group" ? Theme.surface-hover : transparent;
+    list := ListView {
+        for row[index] in root.rows: Rectangle {
+            height: root.row-height(row.row-kind);
+            background: row.selected ? Theme.selection : (keys.has-focus && index == root.cursor) || (file-touch.has-hover && row.row-kind != "group") ? Theme.surface-hover : transparent;
+            // The keyboard cursor while the list has the keys.
+            if keys.has-focus && index == root.cursor: Rectangle {
+                x: 0;
+                width: 3px;
+                background: Theme.accent;
+            }
 
             if row.row-kind == "group": Text {
                 x: Theme.base * 0.6;
@@ -234,13 +358,9 @@ export component ChangeList inherits Rectangle {
             file-touch := TouchArea {
                 enabled: row.row-kind == "file" || row.row-kind == "folder" || (row.row-kind == "repo" && row.change-count > 0);
                 clicked => {
-                    if row.row-kind == "file" {
-                        root.file-selected(row.repo, row.file);
-                    } else if row.row-kind == "folder" {
-                        root.folder-toggled(row.detail);
-                    } else {
-                        root.repo-toggled(row.repo);
-                    }
+                    root.cursor = index;
+                    keys.focus();
+                    root.activate(row);
                 }
             }
             if row.row-kind == "file": ContextMenuArea {
@@ -450,10 +570,12 @@ export component GitPage inherits Rectangle {
     callback file-action(action: string, repo: int, file: int);
     // Back to the sessions (Esc).
     callback close();
+    callback open-switcher();
+    in-out property <int> cursor: -1;
     property <bool> help;
 
     background: Theme.background;
-    init => { keys.focus(); }
+    init => { list.focus-list(); }
     keys := FocusScope {
         key-pressed(event) => {
             if event.text == Key.Escape {
@@ -462,6 +584,10 @@ export component GitPage inherits Rectangle {
             }
             if event.modifiers.control && event.modifiers.shift && (event.text == "g" || event.text == "G" || event.text == "\u{7}") {
                 root.close();
+                return accept;
+            }
+            if event.modifiers.control && event.modifiers.shift && (event.text == "k" || event.text == "K" || event.text == "\u{b}") {
+                root.open-switcher();
                 return accept;
             }
             return reject;
@@ -536,8 +662,9 @@ export component GitPage inherits Rectangle {
             }
             HorizontalLayout {
                 spacing: Theme.base * 0.5;
-                ChangeList {
+                list := ChangeList {
                     width: parent.width * 0.45;
+                    cursor <=> root.cursor;
                     rows: root.rows;
                     empty-text: root.empty-text;
                     can-open: root.can-open;

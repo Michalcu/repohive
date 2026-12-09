@@ -192,6 +192,7 @@ impl App {
                     path: path_text.clone(),
                     color: None,
                     last_opened_ms: now,
+                    window: None,
                 }),
             }
         }

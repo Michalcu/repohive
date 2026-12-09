@@ -1,3 +1,4 @@
+import { LineEdit } from "std-widgets.slint";
 import { ToolButton } from "widgets.slint";
 import { ShellTab } from "types.slint";
 import { Theme } from "theme.slint";
@@ -21,8 +22,29 @@ export component TerminalArea inherits Rectangle {
     callback focus-changed(focused: bool);
     callback hover(x: length, y: length);
 
+    // Search (Ctrl+Shift+F): which match is shown and how many there are.
+    in property <int> search-index;
+    in property <int> search-count;
+    callback search(text: string);
+    // The next match up, or down.
+    callback search-step(down: bool);
+    callback search-closed();
+    property <bool> search-open;
+
     public function focus-terminal() {
         scope.focus();
+    }
+
+    public function open-search() {
+        root.search-open = true;
+        search-field.focus();
+        search-field.select-all();
+    }
+
+    function close-search() {
+        root.search-open = false;
+        scope.focus();
+        root.search-closed();
     }
 
     background: Theme.terminal-background;
@@ -87,6 +109,69 @@ export component TerminalArea inherits Rectangle {
         }
     }
 
+    search-bar := Rectangle {
+        visible: root.search-open;
+        x: root.width - self.width - Theme.base * 0.8;
+        y: Theme.base * 0.4;
+        width: min(root.width - Theme.base * 1.6, Theme.base * 26);
+        height: search-row.preferred-height + Theme.base * 0.6;
+        background: Theme.surface;
+        border-radius: Theme.radius;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: 8px;
+        drop-shadow-color: #00000080;
+        search-row := HorizontalLayout {
+            padding: Theme.base * 0.3;
+            spacing: Theme.base * 0.3;
+            search-field := LineEdit {
+                horizontal-stretch: 1;
+                enabled: root.search-open;
+                placeholder-text: @tr("Find in the terminal");
+                edited(text) => { root.search(text); }
+                key-pressed(event) => {
+                    if event.text == Key.Escape {
+                        root.close-search();
+                        return accept;
+                    }
+                    if event.text == "\n" || event.text == Key.Return {
+                        root.search-step(event.modifiers.shift);
+                        return accept;
+                    }
+                    if event.text == Key.UpArrow || event.text == Key.DownArrow {
+                        root.search-step(event.text == Key.DownArrow);
+                        return accept;
+                    }
+                    return reject;
+                }
+            }
+            Text {
+                text: search-field.text == "" ? "" : root.search-count == 0 ? @tr("No matches") : root.search-index + "/" + root.search-count;
+                color: search-field.text != "" && root.search-count == 0 ? Theme.warning : Theme.text-muted;
+                font-size: Theme.font-size-small;
+                vertical-alignment: center;
+            }
+            ToolButton {
+                y: (parent.height - self.height) / 2;
+                text: "↑";
+                tooltip: @tr("Older match (Enter)");
+                clicked => { root.search-step(false); }
+            }
+            ToolButton {
+                y: (parent.height - self.height) / 2;
+                text: "↓";
+                tooltip: @tr("Newer match (Shift+Enter)");
+                clicked => { root.search-step(true); }
+            }
+            ToolButton {
+                y: (parent.height - self.height) / 2;
+                text: "✕";
+                tooltip: @tr("Close (Esc)");
+                clicked => { root.close-search(); }
+            }
+        }
+    }
+
     // Read-only scrollbar indicator, shown only when there is history.
     if root.scroll-history > 0: Rectangle {
         property <float> total: root.scroll-history + root.scroll-screen;
@@ -126,9 +211,18 @@ export component ShellPanel inherits Rectangle {
     callback hide();
     callback kill();
     callback restart();
+    in property <int> search-index;
+    in property <int> search-count;
+    callback search(text: string);
+    callback search-step(down: bool);
+    callback search-closed();
 
     public function focus-terminal() {
         area.focus-terminal();
+    }
+
+    public function open-search() {
+        area.open-search();
     }
 
     background: Theme.surface-alt;
@@ -232,6 +326,11 @@ export component ShellPanel inherits Rectangle {
             geometry(w, h) => { root.geometry(w, h); }
             focus-changed(focused) => { root.focus-changed(focused); }
             hover(x, y) => { root.hover(x, y); }
+            search-index: root.search-index;
+            search-count: root.search-count;
+            search(text) => { root.search(text); }
+            search-step(down) => { root.search-step(down); }
+            search-closed => { root.search-closed(); }
         }
     }
 }

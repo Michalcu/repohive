@@ -642,3 +642,63 @@ msgid_plural "{n} commits to push"
 msgstr[0] "{n} commit k odeslání"
 msgstr[1] "{n} commity k odeslání"
 msgstr[2] "{n} commitů k odeslání"
+
+msgid "Close (Esc)"
+msgstr "Zavřít (Esc)"
+
+msgid "Close anyway"
+msgstr "Přesto zavřít"
+
+msgid "Close the workspace"
+msgstr "Zavřít workspace"
+
+msgid "{n} session is still working. Closing the window stops it in the middle of its work; the conversation stays and can be resumed."
+msgid_plural "{n} sessions are still working. Closing the window stops them in the middle of their work; the conversations stay and can be resumed."
+msgstr[0] "{n} session ještě pracuje. Zavřením okna se zastaví uprostřed práce; konverzace zůstane a dá se obnovit."
+msgstr[1] "{n} sessions ještě pracují. Zavřením okna se zastaví uprostřed práce; konverzace zůstanou a dají se obnovit."
+msgstr[2] "{n} sessions ještě pracuje. Zavřením okna se zastaví uprostřed práce; konverzace zůstanou a dají se obnovit."
+
+msgid "Find in the terminal"
+msgstr "Hledat v terminálu"
+
+msgid "No matches"
+msgstr "Nic nenalezeno"
+
+msgid "Older match (Enter)"
+msgstr "Starší výskyt (Enter)"
+
+msgid "Newer match (Shift+Enter)"
+msgstr "Novější výskyt (Shift+Enter)"
+
+msgid "Go to session"
+msgstr "Přejít na session"
+
+msgid "Session or workspace name"
+msgstr "Název session nebo workspace"
+
+msgid "No session matches."
+msgstr "Žádná session neodpovídá."
+
+msgid "↑ ↓ choose · Enter go · Esc close"
+msgstr "↑ ↓ výběr · Enter přejít · Esc zavřít"
+
+msgid "now"
+msgstr "teď"
+
+msgid "{} min"
+msgstr "{} min"
+
+msgid "{} h"
+msgstr "{} h"
+
+msgid "{} d"
+msgstr "{} d"
+
+msgid "Working for {}"
+msgstr "Pracuje {}"
+
+msgid "Waiting for you for {}"
+msgstr "Čeká na vás {}"
+
+msgid "Last active {} ago"
+msgstr "Naposledy aktivní před {}"

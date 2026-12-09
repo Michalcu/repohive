@@ -19,6 +19,13 @@ export component RemoteDialog inherits Modal {
     callback open(path: string);
     title: root.connected ? @tr("Choose a folder on {}", root.host) : @tr("Connect to a server");
     panel-width: 640px;
+    take-focus: false;
+    // The host field goes away once connected; keep Esc working.
+    changed connected => {
+        if root.connected {
+            root.focus-dialog();
+        }
+    }
 
     if !root.connected: VerticalLayout {
         spacing: Theme.base * 0.8;

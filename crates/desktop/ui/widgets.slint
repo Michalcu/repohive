@@ -204,7 +204,8 @@ export component TabButton inherits Rectangle {
     }
 }
 
-// A dimmed layer with a centered panel for dialogs.
+// A dimmed layer with a centered panel for dialogs. It takes the keyboard,
+// so nothing typed reaches the terminal behind it; Esc closes it.
 export component Modal inherits Rectangle {
     in property <length> panel-width: 520px;
     in property <string> title;
@@ -213,24 +214,43 @@ export component Modal inherits Rectangle {
     TouchArea {
         clicked => { root.dismissed(); }
     }
-    panel := Rectangle {
-        width: min(root.panel-width, root.width - 40px);
-        height: min(content.preferred-height, root.height - 40px);
-        background: Theme.surface;
-        border-radius: Theme.radius * 1.5;
-        border-width: 1px;
-        border-color: Theme.border;
-        TouchArea { }
-        content := VerticalLayout {
-            padding: Theme.base * 1.2;
-            spacing: Theme.base * 0.8;
-            Text {
-                text: root.title;
-                color: Theme.text;
-                font-size: Theme.base * 1.2;
-                font-weight: 600;
+    // Off for dialogs whose first field takes the focus itself.
+    in property <bool> take-focus: true;
+    init => {
+        if root.take-focus {
+            keys.focus();
+        }
+    }
+    public function focus-dialog() {
+        keys.focus();
+    }
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.dismissed();
+                return accept;
             }
-            @children
+            return reject;
+        }
+        panel := Rectangle {
+            width: min(root.panel-width, root.width - 40px);
+            height: min(content.preferred-height, root.height - 40px);
+            background: Theme.surface;
+            border-radius: Theme.radius * 1.5;
+            border-width: 1px;
+            border-color: Theme.border;
+            TouchArea { }
+            content := VerticalLayout {
+                padding: Theme.base * 1.2;
+                spacing: Theme.base * 0.8;
+                Text {
+                    text: root.title;
+                    color: Theme.text;
+                    font-size: Theme.base * 1.2;
+                    font-weight: 600;
+                }
+                @children
+            }
         }
     }
 }

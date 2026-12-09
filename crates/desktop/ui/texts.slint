@@ -171,6 +171,32 @@ export global Texts {
         return detail;
     }
 
+    // How long a session has been in its status, short: "now", "4 min",
+    // "2 h", "3 d".
+    public pure function age(minutes: int) -> string {
+        if minutes < 1 {
+            return @tr("now");
+        }
+        if minutes < 60 {
+            return @tr("{} min", minutes);
+        }
+        if minutes < 24 * 60 {
+            return @tr("{} h", floor(minutes / 60));
+        }
+        return @tr("{} d", floor(minutes / (24 * 60)));
+    }
+
+    // The same, as a sentence for screen readers and the tooltip.
+    public pure function age-label(code: string, minutes: int) -> string {
+        if code == "working" {
+            return @tr("Working for {}", Texts.age(minutes));
+        }
+        if code == "needs-input" {
+            return @tr("Waiting for you for {}", Texts.age(minutes));
+        }
+        return @tr("Last active {} ago", Texts.age(minutes));
+    }
+
     public pure function shell-exited(code: int) -> string {
         return @tr("The shell ended (code {})", code);
     }

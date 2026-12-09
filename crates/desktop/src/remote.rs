@@ -133,6 +133,7 @@ impl App {
                     path: uri.clone(),
                     color: None,
                     last_opened_ms: now,
+                    window: None,
                 }),
             }
         }

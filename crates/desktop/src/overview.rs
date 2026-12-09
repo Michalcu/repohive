@@ -34,6 +34,24 @@ fn line_sum<'a>(changes: impl IntoIterator<Item = &'a ChangeView>) -> (i32, i32,
     )
 }
 
+/// Height of a row in units of the base font size, as `ChangeList` draws it.
+fn row_height(kind: &str) -> f32 {
+    match kind {
+        "group" => 2.2,
+        "repo" => 2.4,
+        _ => 1.9,
+    }
+}
+
+/// Sets where each row starts.
+fn place(rows: &mut [GitRow]) {
+    let mut top = 0.0;
+    for row in rows {
+        row.top = top;
+        top += row_height(&row.row_kind);
+    }
+}
+
 /// How rows are filtered.
 pub struct RowFilter<'a> {
     /// Show only files of this session (and only repositories that have some).
@@ -182,6 +200,7 @@ pub fn rows(overview: &Overview, filter: &RowFilter) -> Vec<GitRow> {
             });
         }
     }
+    place(&mut rows);
     rows
 }
 
@@ -270,6 +289,7 @@ pub fn session_tree(
             );
         }
     }
+    place(&mut rows);
     rows
 }
 

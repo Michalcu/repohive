@@ -1,11 +1,11 @@
 import { Button, LineEdit, ComboBox } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Texts } from "texts.slint";
-import { SessionItem, SessionHeader, GitRow, DiffRow, CommitRow, HiddenItem, SettingsData, RepoChoice, ShellTab } from "types.slint";
+import { SessionItem, SwitchItem, SessionHeader, GitRow, DiffRow, CommitRow, HiddenItem, SettingsData, RepoChoice, ShellTab } from "types.slint";
 import { StatusMark, StatusPill, ToolButton, TabButton, Muted, WorkspaceBadge } from "widgets.slint";
 import { ShellPanel, TerminalArea } from "terminal.slint";
 import { GitPage, ChangeList, CommitList, RepoPicker } from "git.slint";
-import { HiddenDialog, SettingsDialog, ConfirmDialog } from "dialogs.slint";
+import { HiddenDialog, SettingsDialog, ConfirmDialog, SwitcherDialog } from "dialogs.slint";
 
 // The session tree: selection with arrows, F2 renames, Delete removes,
 // Alt+arrows and dragging change the order.
@@ -17,6 +17,7 @@ component SessionTree inherits Rectangle {
     callback select(key: string, focus-terminal: bool);
     callback activate();
     callback toggle-shell();
+    callback open-switcher();
     callback rename(key: string, name: string);
     callback remove(key: string);
     callback move(key: string, delta: int);
@@ -45,6 +46,10 @@ component SessionTree inherits Rectangle {
         key-pressed(event) => {
             if root.renaming-key != "" {
                 return reject;
+            }
+            if event.modifiers.control && event.modifiers.shift && (event.text == "k" || event.text == "K" || event.text == "\u{b}") {
+                root.open-switcher();
+                return accept;
             }
             // Ctrl+Shift+T or Ctrl+`: the terminal with the shell.
             if event.modifiers.control && ((event.modifiers.shift && (event.text == "t" || event.text == "T" || event.text == "\u{14}")) || event.text == "`") {
@@ -145,6 +150,13 @@ component SessionTree inherits Rectangle {
                             overflow: elide;
                             horizontal-stretch: 1;
                             font-weight: item.active ? 600 : 400;
+                        }
+                        if root.renaming-key != item.key && item.minutes >= 0: Text {
+                            text: Texts.age(item.minutes);
+                            color: item.status == "needs-input" ? Theme.warning : Theme.text-muted;
+                            font-size: Theme.font-size-small;
+                            vertical-alignment: center;
+                            accessible-label: Texts.age-label(item.status, item.minutes);
                         }
                         if root.renaming-key == item.key: LineEdit {
                             text <=> root.rename-text;
@@ -355,6 +367,31 @@ export component WorkspaceWindow inherits Window {
     callback side-repo-toggled(repo: int);
     callback side-folder-toggled(key: string);
     callback file-action(action: string, repo: int, file: int);
+    // Sessions that still work when the window is to close; 0 = no question.
+    in-out property <int> confirm-close;
+    // The quick switcher (Ctrl+Shift+K).
+    in-out property <bool> switcher-visible;
+    in property <[SwitchItem]> switcher-items;
+    in-out property <int> switcher-current;
+    callback open-switcher();
+    callback switcher-search(text: string);
+    callback switcher-choose(key: string);
+    // Search in the terminals: the match shown and the number of matches.
+    in property <int> search-index;
+    in property <int> search-count;
+    in property <int> shell-search-index;
+    in property <int> shell-search-count;
+    callback terminal-search(text: string);
+    callback terminal-search-step(down: bool);
+    callback terminal-search-closed();
+    callback shell-search(text: string);
+    callback shell-search-step(down: bool);
+    callback shell-search-closed();
+    // The keyboard cursor of the git page's list.
+    in-out property <int> git-cursor: -1;
+    // Each change moves the keyboard into the session's changes.
+    in property <int> side-focus-request;
+    callback close-confirmed();
 
     callback open-hidden();
     callback hidden-search(text: string);
@@ -402,6 +439,14 @@ export component WorkspaceWindow inherits Window {
 
     public function focus-shell() {
         shell.focus-terminal();
+    }
+
+    public function open-search() {
+        term.open-search();
+    }
+
+    public function shell-open-search() {
+        shell.open-search();
     }
 
     public function focus-tree() {
@@ -500,6 +545,7 @@ export component WorkspaceWindow inherits Window {
                 select(key, focus-terminal) => { root.select-session(key, focus-terminal); }
                 activate => { root.focus-terminal(); }
                 toggle-shell => { root.shell-shortcut(); }
+                open-switcher => { root.open-switcher(); }
                 rename(key, name) => { root.rename-session(key, name); }
                 remove(key) => { root.remove-session(key); }
                 move(key, delta) => { root.move-session(key, delta); }
@@ -637,6 +683,11 @@ export component WorkspaceWindow inherits Window {
                                 focus-changed(focused) => { root.focus-changed(focused); }
                                 link-hover: root.terminal-link-hover;
                                 hover(x, y) => { root.terminal-hover(x, y); }
+                                search-index: root.search-index;
+                                search-count: root.search-count;
+                                search(text) => { root.terminal-search(text); }
+                                search-step(down) => { root.terminal-search-step(down); }
+                                search-closed => { root.terminal-search-closed(); }
                             }
                             if !root.has-session: Rectangle {
                                 background: Theme.terminal-background;
@@ -732,6 +783,11 @@ export component WorkspaceWindow inherits Window {
                             hide => { root.shell-toggle(); }
                             kill => { root.shell-kill(); }
                             restart => { root.shell-restart(); }
+                            search-index: root.shell-search-index;
+                            search-count: root.shell-search-count;
+                            search(text) => { root.shell-search(text); }
+                            search-step(down) => { root.shell-search-step(down); }
+                            search-closed => { root.shell-search-closed(); }
                         }
                       }
                         if root.has-session && root.side-visible: Rectangle {
@@ -807,6 +863,8 @@ export component WorkspaceWindow inherits Window {
                                     rows: root.side-rows;
                                     side: true;
                                     can-open: root.local-files;
+                                    focus-request: root.side-focus-request;
+                                    leave => { root.focus-terminal(); }
                                     empty-text: @tr("This session has not changed any file yet.");
                                     file-selected(repo, file) => { root.side-file-selected(repo, file); }
                                     file-action(action, repo, file) => { root.file-action(action, repo, file); }
@@ -874,8 +932,10 @@ export component WorkspaceWindow inherits Window {
         expand-all(expand) => { root.git-expand-all(expand); }
         search(text) => { root.git-search(text); }
         can-open: root.local-files;
+        cursor <=> root.git-cursor;
         file-action(action, repo, file) => { root.file-action(action, repo, file); }
         close => { root.show-page("sessions"); }
+        open-switcher => { root.open-switcher(); }
     }
 
     if root.message != "": Rectangle {
@@ -908,7 +968,10 @@ export component WorkspaceWindow inherits Window {
         title: @tr("Remove session");
         message: root.confirm-message;
         confirm-text: @tr("Remove");
-        dismissed => { root.confirm-key = ""; }
+        dismissed => {
+            root.confirm-key = "";
+            root.focus-terminal();
+        }
         confirmed => {
             root.confirm-remove(root.confirm-key);
             root.confirm-key = "";
@@ -921,7 +984,10 @@ export component WorkspaceWindow inherits Window {
         query <=> root.hidden-query;
         search(text) => { root.hidden-search(text); }
         restore(id) => { root.restore-session(id); }
-        dismissed => { root.hidden-visible = false; }
+        dismissed => {
+            root.hidden-visible = false;
+            root.focus-terminal();
+        }
     }
 
     if root.settings-visible: SettingsDialog {
@@ -939,14 +1005,42 @@ export component WorkspaceWindow inherits Window {
             root.settings-visible = false;
             root.confirm-stop = true;
         }
-        dismissed => { root.settings-visible = false; }
+        dismissed => {
+            root.settings-visible = false;
+            root.focus-terminal();
+        }
+    }
+
+    if root.confirm-close > 0: ConfirmDialog {
+        title: @tr("Close the workspace");
+        message: @tr("{n} session is still working. Closing the window stops it in the middle of its work; the conversation stays and can be resumed." | "{n} sessions are still working. Closing the window stops them in the middle of their work; the conversations stay and can be resumed." % root.confirm-close);
+        confirm-text: @tr("Close anyway");
+        dismissed => {
+            root.confirm-close = 0;
+            root.focus-terminal();
+        }
+        confirmed => { root.close-confirmed(); }
+    }
+
+    if root.switcher-visible: SwitcherDialog {
+        items: root.switcher-items;
+        current <=> root.switcher-current;
+        search(text) => { root.switcher-search(text); }
+        choose(key) => { root.switcher-choose(key); }
+        dismissed => {
+            root.switcher-visible = false;
+            root.focus-terminal();
+        }
     }
 
     if root.confirm-stop: ConfirmDialog {
         title: @tr("Stop the agent");
         message: @tr("Stop the RepoHive agent on {}? Every session it runs there ends and the windows of its workspaces close. The conversations stay and resume when you open the workspace again.", root.remote-host);
         confirm-text: @tr("Stop agent");
-        dismissed => { root.confirm-stop = false; }
+        dismissed => {
+            root.confirm-stop = false;
+            root.focus-terminal();
+        }
         confirmed => {
             root.confirm-stop = false;
             root.stop-agent();

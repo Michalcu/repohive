@@ -19,19 +19,25 @@ repositories at once. It works just as well with a single repository or a folder
   starts on its own after a restart; a session starts (or resumes) when you select it.
 - **A real terminal per session.** Each session is a pseudo-terminal running `claude` in the
   workspace folder, with colors, mouse support, 10 000 lines of history and a terminal renderer
-  of its own. Switching sessions never loses output.
+  of its own. Switching sessions never loses output. Ctrl+Shift+F finds text in the output and
+  its history; Ctrl+= / Ctrl+− (or Ctrl+wheel) change the font size.
 - **Shells next to Claude.** Ctrl+Shift+T (or Ctrl+`) opens a terminal with your shell in the
   workspace folder below the session, for the odd `npm install` or `ls`; + adds more shells as
   tabs. On a remote workspace they run on the server and keep running when the connection
   drops.
 - **Session state** from Claude Code hooks: not started, ready, waiting for you, working,
-  finished in background, ended. States differ by shape and text, not only by color. The
+  finished in background, ended. States differ by shape and text, not only by color. The tree
+  shows how long each session has been working, waiting or idle. The
   terminal header shows the session ID (a click copies it), model, effort, context use (with a
   warning from 80 %) and cost.
 - **Notifications.** A desktop notification when a session finishes while you look elsewhere or
   waits for you (a click shows it). The number of waiting sessions appears on the app icon in
   docks that support it (GNOME docks, KDE Plasma) and as a dot on the Windows taskbar; on X11
   and Windows the window button also asks for attention. Can be turned off in Settings.
+- **Quick switcher.** Ctrl+Shift+K lists the sessions of every open workspace, those waiting
+  for you first; type part of a name and press Enter to go there.
+- **Windows remember their size** per workspace. Closing a window while local sessions still
+  work asks first.
 - **Hidden sessions.** Conversations of the workspace that are not in the tree, including
   those started outside RepoHive, searchable by name and first message. Choosing one returns it
   to the tree and resumes it.
@@ -119,6 +125,14 @@ prompt, `edit <path>` to simulate an edit and `exit` to end it.
 | Ctrl+Shift+↑ / ↓ | terminal | previous / next session |
 | Ctrl+Shift+C / V | terminal | copy / paste |
 | Ctrl+Shift+G | terminal | git overview filtered to this session |
+| Ctrl+Shift+E | terminal | move the keyboard to the session's changed files |
+| Ctrl+Shift+K | anywhere | quick switcher: go to a session in any open workspace |
+| Ctrl+Shift+F | terminal | find in the output (Enter older, Shift+Enter newer, Esc close) |
+| Shift+PageUp / PageDown | terminal | page through the history |
+| Ctrl+= / Ctrl+− / Ctrl+0, Ctrl+wheel | terminal | font size: larger, smaller, default |
+| ↑ / ↓, ← / →, Enter | changed files | move, fold or unfold, open (on the git overview the diff follows) |
+| Esc | changed files in the panel | back to the terminal |
+| Esc | dialog | close it |
 | Esc or Ctrl+Shift+G | git overview | back to the sessions |
 | Shift+Enter | terminal | new line in the Claude Code prompt |
 | Ctrl+Shift+T or Ctrl+` | anywhere | open the shell terminal, move to it, or hide it |

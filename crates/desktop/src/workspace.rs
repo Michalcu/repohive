@@ -16,7 +16,7 @@ use infrastructure::claude::{self, HookEvent, StatusReport};
 use infrastructure::git::{self, CommitLog, CommitPlace, DiffNote, DiffResult};
 use infrastructure::paths::{AppPaths, write_atomic};
 use infrastructure::pty::StartSpec;
-use infrastructure::store::{SessionStore, UpdateSource};
+use infrastructure::store::{self, SessionStore, UpdateSource};
 use infrastructure::terminal::{Terminal, TerminalListener};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
@@ -27,7 +27,7 @@ use crate::terminal::input::{Modifiers, MouseButton, MouseKind};
 use crate::terminal::{Request, TerminalView};
 use crate::{
     CommitRow, DiffRow, GraphSegment, HiddenItem, RepoChoice, SessionHeader, SessionItem,
-    SettingsData, Texts, WorkspaceWindow, util,
+    SettingsData, SwitchItem, Texts, WorkspaceWindow, util,
 };
 use infrastructure::remote::client::RemoteClient;
 use infrastructure::store::Persist;
@@ -159,6 +159,10 @@ pub struct Workspace {
     start_error: RefCell<Option<(String, String)>>,
     hidden_all: RefCell<Vec<HiddenItem>>,
     closed: Cell<bool>,
+    /// Ctrl+wheel distance not yet turned into a font size step.
+    zoom_rest: Cell<f32>,
+    /// The minute the times in the session tree were computed for.
+    shown_minute: Cell<i64>,
     timers: RefCell<Vec<slint::Timer>>,
 }
 
@@ -221,6 +225,8 @@ impl Workspace {
             start_error: RefCell::new(None),
             hidden_all: RefCell::new(Vec::new()),
             closed: Cell::new(false),
+            zoom_rest: Cell::new(0.0),
+            shown_minute: Cell::new(0),
             timers: RefCell::new(Vec::new()),
             id,
             path,
@@ -244,9 +250,52 @@ impl Workspace {
     }
 
     pub fn show(&self) {
+        let saved = self
+            .app()
+            .and_then(|app| app.config().known(&self.path_text)?.window);
+        if let Some(size) = saved {
+            self.window
+                .window()
+                .set_size(slint::LogicalSize::new(size.width, size.height));
+        }
         let _ = self.window.show();
+        if saved.is_some_and(|size| size.maximized) {
+            self.window.window().set_maximized(true);
+        }
         util::bring_forward(self.window.window());
         self.window.invoke_focus_tree();
+    }
+
+    /// Keeps the window size for the next time the workspace opens.
+    fn remember_window(&self) {
+        let Some(app) = self.app() else { return };
+        let window = self.window.window();
+        let maximized = window.is_maximized();
+        let size = window.size().to_logical(window.scale_factor());
+        {
+            let mut config = app.config.borrow_mut();
+            let Some(known) = config
+                .workspaces
+                .iter_mut()
+                .find(|known| known.path == self.path_text)
+            else {
+                return;
+            };
+            let (width, height) = match (maximized, known.window) {
+                // A maximized window remembers the size it had before.
+                (true, Some(previous)) => (previous.width, previous.height),
+                _ => (size.width, size.height),
+            };
+            if width < 200.0 || height < 200.0 {
+                return;
+            }
+            known.window = Some(store::WindowSize {
+                width,
+                height,
+                maximized,
+            });
+        }
+        app.save_config();
     }
 
     pub fn bring_forward(&self) {
@@ -265,6 +314,62 @@ impl Workspace {
             .iter()
             .map(|item| tracker.state(&item.key).shown_status())
             .collect()
+    }
+
+    /// Changes the terminal font size by `delta` points (0: the default) in
+    /// every window, and remembers it.
+    fn zoom(&self, delta: i32) {
+        let Some(app) = self.app() else { return };
+        {
+            let mut config = app.config.borrow_mut();
+            let size = if delta == 0 {
+                store::Config::default().terminal_font_size
+            } else {
+                config.terminal_font_size.saturating_add_signed(delta)
+            };
+            let size = size.clamp(store::MIN_FONT_SIZE, store::MAX_FONT_SIZE);
+            if size == config.terminal_font_size {
+                return;
+            }
+            config.terminal_font_size = size;
+        }
+        app.save_config();
+        app.settings_changed();
+    }
+
+    /// Ctrl+wheel: one point per wheel step.
+    fn zoom_wheel(&self, delta_y: f32) {
+        let steps = {
+            let mut rest = self.zoom_rest.get() + delta_y;
+            let step = 40.0;
+            let steps = (rest / step).trunc();
+            rest -= steps * step;
+            self.zoom_rest.set(rest);
+            steps as i32
+        };
+        if steps != 0 {
+            self.zoom(steps.signum());
+        }
+    }
+
+    /// Local sessions that work or wait for the user in the middle of a
+    /// turn; closing the window would interrupt them. Remote ones go on.
+    fn busy_count(&self) -> usize {
+        if self.host.remote().is_some() {
+            return 0;
+        }
+        self.statuses()
+            .into_iter()
+            .filter(|status| matches!(status, Status::Working | Status::NeedsInput))
+            .count()
+    }
+
+    fn close_now(&self) {
+        self.remember_window();
+        self.kill_all();
+        if let Some(app) = self.app() {
+            app.workspace_closed(&self.id);
+        }
     }
 
     /// The window closes: local sessions end; remote ones keep running on
@@ -352,16 +457,21 @@ impl Workspace {
         let tree = self.sessions.tree();
         let active = self.active.borrow().clone();
         let tracker = self.tracker.borrow();
+        let now = domain::tracker::millis(SystemTime::now());
+        self.shown_minute.set(now / 60_000);
         let items: Vec<SessionItem> = tree
             .iter()
             .map(|item| {
-                let state = tracker.state(&item.key).shown_status();
+                let session = tracker.state(&item.key);
+                let state = session.shown_status();
+                let minutes = minutes_in(&session, now);
                 SessionItem {
                     key: item.key.clone().into(),
                     name: self.display_name(item),
                     status: state.code().into(),
                     exit_code: exit_code(state),
                     active: active.as_deref() == Some(item.key.as_str()),
+                    minutes,
                 }
             })
             .collect();
@@ -544,8 +654,12 @@ impl Workspace {
             };
             let on_scrolled = {
                 let weak = weak.clone();
-                move |dy, x, y, control, shift| {
+                move |dy: f32, x, y, control: bool, shift: bool| {
                     if let Some(ws) = weak.upgrade() {
+                        if control && !shift {
+                            ws.zoom_wheel(dy);
+                            return;
+                        }
                         let modifiers = Modifiers {
                             control,
                             shift,
@@ -611,6 +725,66 @@ impl Workspace {
                 }
             }
         }
+        for pane in [Pane::Claude, Pane::Shell] {
+            let on_search = {
+                let weak = weak.clone();
+                move |text: SharedString| {
+                    if let Some(ws) = weak.upgrade() {
+                        let found = ws.pane_view(pane).borrow_mut().search(&text);
+                        ws.show_search(pane, found);
+                    }
+                }
+            };
+            let on_step = {
+                let weak = weak.clone();
+                move |down: bool| {
+                    if let Some(ws) = weak.upgrade() {
+                        let found = ws.pane_view(pane).borrow_mut().search_step(down);
+                        ws.show_search(pane, found);
+                    }
+                }
+            };
+            let on_closed = {
+                let weak = weak.clone();
+                move || {
+                    if let Some(ws) = weak.upgrade() {
+                        ws.pane_view(pane).borrow_mut().search_end();
+                    }
+                }
+            };
+            match pane {
+                Pane::Claude => {
+                    window.on_terminal_search(on_search);
+                    window.on_terminal_search_step(on_step);
+                    window.on_terminal_search_closed(on_closed);
+                }
+                Pane::Shell => {
+                    window.on_shell_search(on_search);
+                    window.on_shell_search_step(on_step);
+                    window.on_shell_search_closed(on_closed);
+                }
+            }
+        }
+        window.on_open_switcher(with!(weak, |ws| ws.open_switcher()));
+        window.on_switcher_search({
+            let weak = weak.clone();
+            move |text| {
+                if let Some(ws) = weak.upgrade() {
+                    ws.update_switcher(&text);
+                }
+            }
+        });
+        window.on_switcher_choose({
+            let weak = weak.clone();
+            move |key| {
+                if let Some(ws) = weak.upgrade() {
+                    ws.window.set_switcher_visible(false);
+                    if let Some(target) = ws.app().and_then(|app| app.workspace_of(&key)) {
+                        target.reveal(&key);
+                    }
+                }
+            }
+        });
         window.on_shell_toggle(with!(weak, |ws| {
             if ws.window.get_shell_visible() {
                 ws.hide_shell();
@@ -906,15 +1080,22 @@ impl Workspace {
             let weak = weak.clone();
             move || {
                 if let Some(ws) = weak.upgrade() {
-                    let id = ws.id.clone();
-                    ws.kill_all();
-                    if let Some(app) = ws.app() {
-                        app.workspace_closed(&id);
+                    // Closing ends local sessions; ask while some still work.
+                    let busy = ws.busy_count();
+                    if busy > 0 {
+                        ws.window.set_confirm_close(busy as i32);
+                        return slint::CloseRequestResponse::KeepWindowShown;
                     }
+                    ws.close_now();
                 }
                 slint::CloseRequestResponse::HideWindow
             }
         });
+        window.on_close_confirmed(with!(weak, |ws| {
+            ws.window.set_confirm_close(0);
+            ws.close_now();
+            let _ = ws.window.hide();
+        }));
     }
 
     fn handle_request(&self, pane: Pane, request: Request) {
@@ -968,6 +1149,35 @@ impl Workspace {
         if control && shift && (text.eq_ignore_ascii_case("g") || text == "\u{7}") {
             self.open_git_for_active();
             return true;
+        }
+        if control && shift && (text.eq_ignore_ascii_case("k") || text == "\u{b}") {
+            self.open_switcher();
+            return true;
+        }
+        if control && shift && (text.eq_ignore_ascii_case("e") || text == "\u{5}") {
+            self.focus_changes();
+            return true;
+        }
+        if control && shift && (text.eq_ignore_ascii_case("f") || text == "\u{6}") {
+            match pane {
+                Pane::Claude => self.window.invoke_open_search(),
+                Pane::Shell => self.window.invoke_shell_open_search(),
+            }
+            return true;
+        }
+        // Font size, as in other terminals. Ctrl+Shift+- (Ctrl+_, undo in
+        // Claude Code) is left alone.
+        if control && !alt {
+            let delta = match text {
+                "=" | "+" => Some(1),
+                "-" if !shift => Some(-1),
+                "0" if !shift => Some(0),
+                _ => None,
+            };
+            if let Some(delta) = delta {
+                self.zoom(delta);
+                return true;
+            }
         }
         if control && shift && !alt {
             let up = text == char::from(slint::platform::Key::UpArrow).to_string();
@@ -1349,6 +1559,11 @@ impl Workspace {
         if self.closed.get() {
             return;
         }
+        // The times in the tree count minutes.
+        let minute = domain::tracker::millis(SystemTime::now()) / 60_000;
+        if minute != self.shown_minute.get() {
+            self.refresh_sessions();
+        }
         let now = Instant::now();
         let (due, last) = {
             let git = self.git.borrow();
@@ -1493,7 +1708,7 @@ impl Workspace {
                 self.terminals
                     .borrow_mut()
                     .insert(key.to_owned(), terminal.clone());
-                self.tracker.borrow_mut().started(key);
+                self.tracker.borrow_mut().started(key, SystemTime::now());
                 self.start_error.borrow_mut().take();
                 if self.active.borrow().as_deref() == Some(key) {
                     self.view.borrow_mut().attach(Some(terminal));
@@ -1671,7 +1886,108 @@ impl Workspace {
         }
         self.show_page("git");
         self.rebuild_rows();
+        let row = self.window.get_git_rows().iter().position(|row| {
+            row.row_kind == "file" && row.repo == repo_index as i32 && row.file == file_index as i32
+        });
+        self.window.set_git_cursor(row.map_or(-1, |row| row as i32));
         self.load_diff(repo_index, file_index);
+    }
+
+    /// The sessions of this workspace for the quick switcher, with the
+    /// workspace name and how urgent each is.
+    pub fn switch_items(&self) -> Vec<(u8, SwitchItem)> {
+        let tracker = self.tracker.borrow();
+        let now = domain::tracker::millis(SystemTime::now());
+        let workspace = self.window.get_workspace_name();
+        self.sessions
+            .tree()
+            .iter()
+            .map(|item| {
+                let session = tracker.state(&item.key);
+                let status = session.shown_status();
+                (
+                    attention_rank(status),
+                    SwitchItem {
+                        key: item.key.clone().into(),
+                        name: self.display_name(item),
+                        workspace: workspace.clone(),
+                        status: status.code().into(),
+                        minutes: minutes_in(&session, now),
+                    },
+                )
+            })
+            .collect()
+    }
+
+    fn open_switcher(&self) {
+        self.window.set_switcher_current(0);
+        self.update_switcher("");
+        self.window.set_switcher_visible(true);
+    }
+
+    /// Sessions of every open window whose name or workspace has all words
+    /// of the query; this window's first among equally urgent ones.
+    fn update_switcher(&self, query: &str) {
+        let Some(app) = self.app() else { return };
+        let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+        let mut workspaces: Vec<Rc<Workspace>> =
+            app.workspaces.borrow().values().cloned().collect();
+        workspaces.sort_by_key(|workspace| {
+            (
+                workspace.id != self.id,
+                workspace.window.get_workspace_name().to_lowercase(),
+            )
+        });
+        let mut items: Vec<(u8, usize, SwitchItem)> = Vec::new();
+        for workspace in &workspaces {
+            for (rank, item) in workspace.switch_items() {
+                let text = format!("{} {}", item.name, item.workspace).to_lowercase();
+                if words.iter().all(|word| text.contains(word.as_str())) {
+                    items.push((rank, items.len(), item));
+                }
+            }
+        }
+        items.sort_by_key(|(rank, order, _)| (*rank, *order));
+        let items: Vec<SwitchItem> = items.into_iter().map(|(_, _, item)| item).collect();
+        self.window
+            .set_switcher_items(ModelRc::new(VecModel::from(items)));
+    }
+
+    /// The match shown by a terminal's search bar, and how many there are.
+    fn show_search(&self, pane: Pane, (index, count): (usize, usize)) {
+        let (index, count) = (index as i32, count as i32);
+        match pane {
+            Pane::Claude => {
+                self.window.set_search_index(index);
+                self.window.set_search_count(count);
+            }
+            Pane::Shell => {
+                self.window.set_shell_search_index(index);
+                self.window.set_shell_search_count(count);
+            }
+        }
+    }
+
+    /// Ctrl+Shift+E: the keyboard to the session's changes in the panel.
+    fn focus_changes(&self) {
+        if !self.window.get_has_session() {
+            return;
+        }
+        self.window.set_side_visible(true);
+        let switched = self.window.get_side_tab() != 0;
+        self.window.set_side_tab(0);
+        let window = self.window.as_weak();
+        let request = move || {
+            if let Some(window) = window.upgrade() {
+                window.set_side_focus_request(window.get_side_focus_request() + 1);
+            }
+        };
+        if switched {
+            // The list is created with the tab; ask once it exists.
+            slint::Timer::single_shot(Duration::from_millis(30), request);
+        } else {
+            request();
+        }
     }
 
     /// An action from the menu of a changed file.
@@ -2893,8 +3209,30 @@ impl Workspace {
         }
         app.save_config();
         self.window.set_settings_visible(false);
+        self.window.invoke_focus_terminal();
         app.settings_changed();
         self.refresh_sessions();
+    }
+}
+
+/// Minutes a running session has been in its status; -1 when not known.
+fn minutes_in(session: &domain::tracker::SessionState, now: i64) -> i32 {
+    if session.shown_status().is_running() && session.changed_at > 0 {
+        ((now - session.changed_at).max(0) / 60_000) as i32
+    } else {
+        -1
+    }
+}
+
+/// Order of the quick switcher: what waits for the user first.
+fn attention_rank(status: Status) -> u8 {
+    match status {
+        Status::NeedsInput => 0,
+        Status::DoneInBackground => 1,
+        Status::Working => 2,
+        Status::Idle => 3,
+        Status::NotStarted => 4,
+        Status::Exited(_) => 5,
     }
 }
 

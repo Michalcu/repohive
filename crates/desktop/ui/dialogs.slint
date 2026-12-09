@@ -1,7 +1,8 @@
 import { Button, LineEdit, ListView, CheckBox, SpinBox, ComboBox, TextEdit, ScrollView, AboutSlint } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { HiddenItem, SettingsData } from "types.slint";
-import { Modal, Muted, ToolButton } from "widgets.slint";
+import { HiddenItem, SettingsData, SwitchItem } from "types.slint";
+import { Texts } from "texts.slint";
+import { Modal, Muted, ToolButton, StatusMark } from "widgets.slint";
 
 export component HiddenDialog inherits Modal {
     in property <[HiddenItem]> items;
@@ -11,6 +12,7 @@ export component HiddenDialog inherits Modal {
     callback restore(id: string);
     title: @tr("Hidden sessions");
     panel-width: 760px;
+    take-focus: false;
 
     Muted {
         text: @tr("Conversations of this workspace that are not in the tree: removed ones and those started outside the app. Choosing one returns it to the tree and resumes it.");
@@ -316,5 +318,104 @@ export component ConfirmDialog inherits Modal {
             primary: true;
             clicked => { root.confirmed(); }
         }
+    }
+}
+
+// Ctrl+Shift+K: type part of a session or workspace name, Enter goes there.
+export component SwitcherDialog inherits Modal {
+    in property <[SwitchItem]> items;
+    in-out property <int> current;
+    callback search(text: string);
+    callback choose(key: string);
+    title: @tr("Go to session");
+    panel-width: 640px;
+    take-focus: false;
+    property <length> row-height: Theme.base * 2.4;
+
+    function move(delta: int) {
+        if root.items.length == 0 {
+            return;
+        }
+        root.current = max(0, min(root.items.length - 1, root.current + delta));
+        if root.current * root.row-height + list.content-y < 0 {
+            list.content-y = -root.current * root.row-height;
+        } else if (root.current + 1) * root.row-height + list.content-y > list.visible-height {
+            list.content-y = list.visible-height - (root.current + 1) * root.row-height;
+        }
+    }
+
+    LineEdit {
+        placeholder-text: @tr("Session or workspace name");
+        init => { self.focus(); }
+        edited(text) => {
+            root.current = 0;
+            list.content-y = 0;
+            root.search(text);
+        }
+        accepted => {
+            if root.current >= 0 && root.current < root.items.length {
+                root.choose(root.items[root.current].key);
+            }
+        }
+        key-pressed(event) => {
+            if event.text == Key.UpArrow {
+                root.move(-1);
+                return accept;
+            }
+            if event.text == Key.DownArrow {
+                root.move(1);
+                return accept;
+            }
+            return reject;
+        }
+    }
+    if root.items.length == 0: Muted {
+        text: @tr("No session matches.");
+    }
+    list := ListView {
+        height: min(Theme.base * 24, max(root.items.length, 1) * root.row-height);
+        for item[index] in root.items: Rectangle {
+            height: root.row-height;
+            border-radius: Theme.radius;
+            background: index == root.current ? Theme.selection : touch.has-hover ? Theme.surface-hover : transparent;
+            HorizontalLayout {
+                padding-left: Theme.base * 0.6;
+                padding-right: Theme.base * 0.6;
+                spacing: Theme.base * 0.6;
+                StatusMark {
+                    y: (parent.height - self.height) / 2;
+                    status: item.status;
+                }
+                Text {
+                    text: item.name;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: item.workspace;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-size-small;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    max-width: Theme.base * 16;
+                }
+                Text {
+                    width: Theme.base * 3.5;
+                    text: item.minutes >= 0 ? Texts.age(item.minutes) : "";
+                    color: item.status == "needs-input" ? Theme.warning : Theme.text-muted;
+                    font-size: Theme.font-size-small;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                }
+            }
+            touch := TouchArea {
+                clicked => { root.choose(item.key); }
+            }
+        }
+    }
+    Muted {
+        text: @tr("↑ ↓ choose · Enter go · Esc close");
     }
 }

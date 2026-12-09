@@ -194,7 +194,7 @@ impl Daemon {
             let entry = workspaces
                 .get_mut(&start.workspace)
                 .context("unknown workspace")?;
-            entry.tracker.started(&start.key);
+            entry.tracker.started(&start.key, SystemTime::now());
             entry.tracker.state(&start.key)
         };
         self.broadcast_state(&start.workspace, &start.key, state);

@@ -3,6 +3,7 @@
 pub mod font;
 pub mod input;
 pub mod render;
+pub mod search;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -62,6 +63,7 @@ pub struct TerminalView {
     last_click: Option<(Instant, Point)>,
     /// When the view size last changed while the terminal still has the old one.
     resize_pending: Option<Instant>,
+    search: Option<search::Search>,
 }
 
 impl TerminalView {
@@ -85,6 +87,7 @@ impl TerminalView {
             selecting: false,
             last_click: None,
             resize_pending: None,
+            search: None,
         }
     }
 
@@ -101,6 +104,7 @@ impl TerminalView {
         self.terminal = terminal;
         self.pressed = None;
         self.selecting = false;
+        self.search = None;
         self.resize_terminal();
         self.dirty = true;
     }
@@ -230,6 +234,26 @@ impl TerminalView {
             return (false, Request::None);
         };
         let mode = self.mode();
+        // Shift+PageUp/PageDown page through the history, unless the program
+        // shows a full-screen view without one.
+        if modifiers.shift
+            && !modifiers.control
+            && !modifiers.alt
+            && !mode.contains(TermMode::ALT_SCREEN)
+        {
+            let page_up = text == char::from(slint::platform::Key::PageUp).to_string();
+            let page_down = text == char::from(slint::platform::Key::PageDown).to_string();
+            if page_up || page_down {
+                let mut screen = terminal.screen().lock().expect("screen poisoned");
+                screen.scroll_display(if page_up {
+                    Scroll::PageUp
+                } else {
+                    Scroll::PageDown
+                });
+                self.dirty = true;
+                return (true, Request::None);
+            }
+        }
         match input::key_action(text, modifiers, mode) {
             KeyAction::Send(bytes) => {
                 self.scroll_to_bottom();
@@ -253,6 +277,38 @@ impl TerminalView {
             }
             KeyAction::Ignore => (false, Request::None),
         }
+    }
+
+    /// Searches for text (Ctrl+Shift+F) and shows the newest match.
+    pub fn search(&mut self, text: &str) -> search::Position {
+        self.search = search::Search::new(text);
+        let Some(terminal) = self.terminal.clone() else {
+            return (0, 0);
+        };
+        let mut screen = terminal.screen().lock().expect("screen poisoned");
+        self.dirty = true;
+        match self.search.as_mut() {
+            Some(search) => search.first(&mut screen),
+            None => {
+                screen.selection = None;
+                (0, 0)
+            }
+        }
+    }
+
+    /// The next match up, or down with `down`.
+    pub fn search_step(&mut self, down: bool) -> search::Position {
+        let (Some(terminal), Some(search)) = (self.terminal.clone(), self.search.as_mut()) else {
+            return (0, 0);
+        };
+        let mut screen = terminal.screen().lock().expect("screen poisoned");
+        self.dirty = true;
+        search.step(&mut screen, down)
+    }
+
+    /// The search bar closed; the match stays selected.
+    pub fn search_end(&mut self) {
+        self.search = None;
     }
 
     /// Sends bytes as typed.

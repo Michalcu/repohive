@@ -6,6 +6,17 @@ export struct SessionItem {
     status: string,
     exit-code: int,
     active: bool,
+    // Minutes in the current status; -1 when not known or not running.
+    minutes: int,
+}
+
+// A session in the quick switcher (Ctrl+Shift+K), from any open workspace.
+export struct SwitchItem {
+    key: string,
+    name: string,
+    workspace: string,
+    status: string,
+    minutes: int,
 }
 
 export struct SessionHeader {
@@ -55,6 +66,9 @@ export struct GitRow {
     added: int,
     removed: int,
     has-lines: bool,
+    // Where the row starts in the list, in units of Theme.base (rows differ
+    // in height), so the keyboard cursor can be scrolled into view.
+    top: float,
 }
 
 export struct GraphSegment {

@@ -23,13 +23,26 @@ pub enum UpdateSource {
     Off,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct KnownWorkspace {
     pub path: String,
     #[serde(default)]
     pub color: Option<String>,
     #[serde(default)]
     pub last_opened_ms: i64,
+    /// The size its window had when it was last closed.
+    #[serde(default)]
+    pub window: Option<WindowSize>,
+}
+
+/// A window size in logical pixels; a maximized window keeps the size it
+/// returns to.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct WindowSize {
+    pub width: f32,
+    pub height: f32,
+    #[serde(default)]
+    pub maximized: bool,
 }
 
 /// Everything the user can set, plus the list of known workspaces.

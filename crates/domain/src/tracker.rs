@@ -22,6 +22,10 @@ pub struct SessionState {
     pub finished_at: i64,
     /// When a user last looked at the session.
     pub seen_at: i64,
+    /// When the status last changed (milliseconds since 1970); 0 when not
+    /// known (states from agents before 0.2.5).
+    #[serde(default)]
+    pub changed_at: i64,
 }
 
 impl SessionState {
@@ -96,14 +100,16 @@ impl Tracker {
         self.states.insert(key.to_owned(), state);
     }
 
-    pub fn started(&mut self, key: &str) {
+    pub fn started(&mut self, key: &str, now: SystemTime) {
         let state = self.states.entry(key.to_owned()).or_default();
         state.status = Status::Idle;
+        state.changed_at = millis(now);
     }
 
     pub fn exited(&mut self, key: &str, code: i32, now: SystemTime) {
         let state = self.states.entry(key.to_owned()).or_default();
         state.status = Status::Exited(code);
+        state.changed_at = millis(now);
         self.work_log.record(key, false, now);
     }
 
@@ -132,6 +138,7 @@ impl Tracker {
             state.finished_at = millis(now);
         }
         state.status = next;
+        state.changed_at = millis(now);
         let after = state.clone();
         self.work_log.record(key, next == Status::Working, now);
         Some((before, after))
@@ -184,7 +191,7 @@ mod tests {
             tracker.hook("a", HookKind::Working, at(0)).is_none(),
             "not started"
         );
-        tracker.started("a");
+        tracker.started("a", UNIX_EPOCH);
         let (before, after) = tracker.hook("a", HookKind::Working, at(1)).unwrap();
         assert_eq!(
             (before.status, after.status),
@@ -208,7 +215,7 @@ mod tests {
     #[test]
     fn finished_in_background_until_seen() {
         let mut tracker = Tracker::default();
-        tracker.started("a");
+        tracker.started("a", UNIX_EPOCH);
         tracker.seen("a", at(0));
         tracker.hook("a", HookKind::Working, at(1));
         let (_, after) = tracker.hook("a", HookKind::AtRest, at(5)).unwrap();
@@ -243,7 +250,7 @@ mod tests {
     #[test]
     fn work_spans_follow_hooks() {
         let mut tracker = Tracker::default();
-        tracker.started("a");
+        tracker.started("a", UNIX_EPOCH);
         tracker.hook("a", HookKind::Working, at(10));
         tracker.hook("a", HookKind::AtRest, at(20));
         assert_eq!(tracker.work_log().working_at(at(15)), ["a"]);
