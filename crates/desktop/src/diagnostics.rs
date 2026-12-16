@@ -89,7 +89,15 @@ fn record_crashes(dir: PathBuf) {
         );
         tracing::error!("crash: {info}");
         let _ = fs::create_dir_all(&dir);
-        let _ = fs::write(dir.join(format!("crash-{}.txt", stamp())), &text);
+        // Appended: a panic often causes others within the same second
+        // (a poisoned lock), and the first one is the cause.
+        if let Ok(mut file) = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join(format!("crash-{}.txt", stamp())))
+        {
+            let _ = std::io::Write::write_all(&mut file, text.as_bytes());
+        }
         previous(info);
     }));
 }

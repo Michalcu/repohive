@@ -343,13 +343,20 @@ impl TerminalView {
         let metrics = self.fonts.metrics;
         let px = (x * self.scale - PADDING * self.scale).max(0.0);
         let py = (y * self.scale).max(0.0);
-        let size = self
+        // The screen's own size: a remote terminal takes the size it asked
+        // for only when the agent answers, and a fullscreen window asks for
+        // many more columns at once.
+        let (columns, lines) = self
             .terminal
             .as_ref()
-            .map(|t| t.size())
-            .unwrap_or(GridSize { cols: 1, rows: 1 });
-        let column = ((px / metrics.width as f32) as usize).min(size.cols as usize - 1);
-        let line = ((py / metrics.height as f32) as usize).min(size.rows as usize - 1);
+            .map(|t| {
+                let screen = t.screen().lock().expect("screen poisoned");
+                let grid = screen.grid();
+                (grid.columns(), grid.screen_lines())
+            })
+            .unwrap_or((1, 1));
+        let column = ((px / metrics.width as f32) as usize).min(columns.max(1) - 1);
+        let line = ((py / metrics.height as f32) as usize).min(lines.max(1) - 1);
         let within = px - column as f32 * metrics.width as f32;
         let side = if within < metrics.width as f32 / 2.0 {
             Side::Left
@@ -580,7 +587,10 @@ fn url_at<T: alacritty_terminal::event::EventListener>(
 ) -> Option<String> {
     let grid = screen.grid();
     let columns = grid.columns();
-    if point.line < grid.topmost_line() || point.line > grid.bottommost_line() {
+    if point.line < grid.topmost_line()
+        || point.line > grid.bottommost_line()
+        || point.column.0 >= columns
+    {
         return None;
     }
     if let Some(link) = grid[point.line][point.column].hyperlink() {
@@ -700,6 +710,8 @@ mod tests {
         assert_eq!(url_at(&term, Point::new(Line(0), Column(5))), expected);
         assert_eq!(url_at(&term, Point::new(Line(1), Column(2))), expected);
         assert_eq!(url_at(&term, Point::new(Line(0), Column(0))), None);
+        // A point past the right edge, as while a window grows.
+        assert_eq!(url_at(&term, Point::new(Line(0), Column(500))), None);
 
         let term = screen(
             40,

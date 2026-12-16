@@ -1680,6 +1680,9 @@ impl Workspace {
     /// Selects the previous or next session and keeps typing in the terminal.
     fn select_neighbour(&self, delta: i32) {
         let tree = self.sessions.tree();
+        if tree.is_empty() {
+            return;
+        }
         let current = self.active.borrow().clone();
         let index = current
             .and_then(|key| tree.iter().position(|item| item.key == key))
