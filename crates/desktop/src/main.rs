@@ -8,6 +8,7 @@ mod diagnostics;
 mod host;
 mod keymap;
 mod overview;
+mod plan;
 mod remote;
 mod settings_page;
 mod terminal;

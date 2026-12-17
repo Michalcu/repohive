@@ -1183,6 +1183,7 @@ dependencies = [
  "open",
  "png",
  "protocol",
+ "pulldown-cmark",
  "rfd",
  "serde",
  "serde_json",

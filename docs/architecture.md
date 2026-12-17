@@ -69,7 +69,11 @@ applied in memory at once and saved after a short pause in typing.
   `<id>/subagents/*.jsonl`. The plan of a session (plan mode) is the file the transcript
   names last in `planFilePath`, or else `plans/<slug>.md` in the Claude Code folder, with the
   `slug` every record carries; only Markdown files up to 1 MB are read. It is read again
-  with each refresh of the side panel and after `ExitPlanMode`.
+  with each refresh of the side panel and after `ExitPlanMode`. The plan panel draws it in
+  blocks (`desktop/src/plan.rs`, with pulldown-cmark): Slint's `StyledText` draws inline
+  Markdown but not headings, code blocks or tables. When the text changes, the blocks are
+  compared with the version before (longest common subsequence) to mark what was added and
+  removed; the versions live only in the window.
 - When Claude Code switches a session to a new ID (`/clear`, a fork), the hook payload carries
   the new ID and the tree item follows it.
 

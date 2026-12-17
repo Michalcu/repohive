@@ -927,3 +927,27 @@ msgstr "Uložit jako…"
 
 msgid "The plan could not be saved: {}."
 msgstr "Plán se nepodařilo uložit: {}."
+
+msgid "Close the plan; the changes panel comes back"
+msgstr "Zavřít plán; vrátí se panel se změnami"
+
+msgid "Formatted"
+msgstr "Formátovaný"
+
+msgid "Green: added or changed in the last update; red: removed"
+msgstr "Zeleně: přidané nebo změněné při poslední úpravě; červeně: odebrané"
+
+msgid "Hide marks"
+msgstr "Skrýt zvýraznění"
+
+msgid "Markdown"
+msgstr "Markdown"
+
+msgid "The plan of this session, next to its terminal"
+msgstr "Plán této session vedle jejího terminálu"
+
+msgid "The plan of this session; it changed since you last looked"
+msgstr "Plán této session; od posledního zobrazení se změnil"
+
+msgid "Updated {}"
+msgstr "Aktualizováno {}"

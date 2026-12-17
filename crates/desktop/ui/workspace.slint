@@ -1,12 +1,13 @@
-import { Button, LineEdit, ComboBox, TextEdit } from "std-widgets.slint";
+import { Button, LineEdit, ComboBox } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Texts } from "texts.slint";
-import { SessionItem, SwitchItem, SessionHeader, ShortcutHint, GitRow, DiffRow, CommitRow, HiddenItem, RepoChoice, ShellTab } from "types.slint";
+import { SessionItem, SwitchItem, SessionHeader, ShortcutHint, GitRow, DiffRow, CommitRow, HiddenItem, RepoChoice, ShellTab, PlanBlock } from "types.slint";
 import { StatusMark, StatusPill, ToolButton, TabButton, Muted, WorkspaceBadge, KeyCaps } from "widgets.slint";
 import { ShellPanel, TerminalArea } from "terminal.slint";
 import { GitPage, ChangeList, CommitList, RepoPicker } from "git.slint";
 import { HiddenDialog, ConfirmDialog, SwitcherDialog } from "dialogs.slint";
 import { SettingsPage } from "settings.slint";
+import { PlanPanel } from "plan.slint";
 
 // The session tree: selection with arrows, F2 renames, Delete removes,
 // Alt+arrows and dragging change the order.
@@ -319,11 +320,23 @@ export component WorkspaceWindow inherits Window {
     in-out property <bool> side-visible: true;
     in-out property <int> side-tab: 0;
     // The plan of the active session (plan mode): the name of its file,
-    // empty when it has none, and its Markdown.
+    // empty when it has none, its Markdown and its blocks for drawing.
     in property <string> plan-name;
     in property <string> plan-text;
+    in property <[PlanBlock]> plan-blocks;
+    in property <string> plan-updated;
+    in property <bool> plan-marks;
+    // The plan changed since it was last shown.
+    in property <bool> plan-dot;
+    // The plan panel takes the place of the changes panel while open.
+    in-out property <bool> plan-visible;
+    in-out property <length> plan-width: 520px;
+    callback plan-toggled(visible: bool);
+    callback plan-resized(width: length);
     callback plan-copy();
     callback plan-save();
+    callback plan-hide-marks();
+    callback plan-link(url: string);
     in-out property <length> side-width: 360px;
     in property <[GitRow]> side-rows;
     // Files the active session changed, and commits to push in the
@@ -720,6 +733,18 @@ export component WorkspaceWindow inherits Window {
                                 height: Theme.base * 1.4;
                                 background: Theme.border;
                             }
+                            if root.plan-name != "": ToolButton {
+                                y: (parent.height - self.height) / 2;
+                                text: @tr("Plan");
+                                active: root.plan-visible;
+                                badge: root.plan-dot && !root.plan-visible ? 1 : 0;
+                                badge-label: "•";
+                                tooltip: root.plan-dot ? @tr("The plan of this session; it changed since you last looked") : @tr("The plan of this session, next to its terminal");
+                                clicked => {
+                                    root.plan-visible = !root.plan-visible;
+                                    root.plan-toggled(root.plan-visible);
+                                }
+                            }
                             ToolButton {
                                 y: (parent.height - self.height) / 2;
                                 text: @tr("Terminal");
@@ -729,8 +754,16 @@ export component WorkspaceWindow inherits Window {
                             }
                             ToolButton {
                                 y: (parent.height - self.height) / 2;
-                                text: root.side-visible ? @tr("Hide panel") : @tr("Changes panel");
-                                clicked => { root.side-visible = !root.side-visible; }
+                                text: root.side-visible && !root.plan-visible ? @tr("Hide panel") : @tr("Changes panel");
+                                clicked => {
+                                    if root.plan-visible {
+                                        root.plan-visible = false;
+                                        root.plan-toggled(false);
+                                        root.side-visible = true;
+                                    } else {
+                                        root.side-visible = !root.side-visible;
+                                    }
+                                }
                             }
                         }
                     }
@@ -913,7 +946,42 @@ export component WorkspaceWindow inherits Window {
                             search-closed => { root.shell-search-closed(); }
                         }
                       }
-                        if root.has-session && root.side-visible: Rectangle {
+                        if root.has-session && root.plan-visible: Rectangle {
+                            width: 5px;
+                            background: plan-splitter.has-hover || plan-splitter.pressed ? Theme.accent : Theme.border;
+                            plan-splitter := TouchArea {
+                                mouse-cursor: col-resize;
+                                property <length> start-width;
+                                pointer-event(event) => {
+                                    if event.kind == PointerEventKind.down {
+                                        self.start-width = root.plan-width;
+                                    }
+                                    if event.kind == PointerEventKind.up {
+                                        root.plan-resized(root.plan-width);
+                                    }
+                                }
+                                moved => {
+                                    root.plan-width = max(280px, min(root.width * 0.7, self.start-width - (self.mouse-x - self.pressed-x)));
+                                }
+                            }
+                        }
+                        if root.has-session && root.plan-visible: PlanPanel {
+                            width: root.plan-width;
+                            name: root.plan-name;
+                            blocks: root.plan-blocks;
+                            text: root.plan-text;
+                            updated: root.plan-updated;
+                            marks: root.plan-marks;
+                            copy-all => { root.plan-copy(); }
+                            save => { root.plan-save(); }
+                            hide-marks => { root.plan-hide-marks(); }
+                            link-clicked(url) => { root.plan-link(url); }
+                            close => {
+                                root.plan-visible = false;
+                                root.plan-toggled(false);
+                            }
+                        }
+                        if root.has-session && root.side-visible && !root.plan-visible: Rectangle {
                             width: 5px;
                             background: splitter.has-hover || splitter.pressed || splitter-focus.has-focus ? Theme.accent : Theme.border;
                             splitter := TouchArea {
@@ -947,7 +1015,7 @@ export component WorkspaceWindow inherits Window {
                                 }
                             }
                         }
-                        if root.has-session && root.side-visible: Rectangle {
+                        if root.has-session && root.side-visible && !root.plan-visible: Rectangle {
                             width: root.side-width;
                             background: Theme.surface-alt;
                             VerticalLayout {
@@ -977,15 +1045,6 @@ export component WorkspaceWindow inherits Window {
                                         clicked => {
                                             root.side-tab = 1;
                                             root.side-tab-changed(1);
-                                        }
-                                    }
-                                    if root.plan-name != "": TabButton {
-                                        y: (parent.height - self.height) / 2;
-                                        text: @tr("Plan");
-                                        active: root.side-tab == 2;
-                                        clicked => {
-                                            root.side-tab = 2;
-                                            root.side-tab-changed(2);
                                         }
                                     }
                                     Rectangle { }
@@ -1033,49 +1092,6 @@ export component WorkspaceWindow inherits Window {
                                     CommitList {
                                         rows: root.commits;
                                         empty-text: root.commits-empty;
-                                    }
-                                }
-                                if root.side-tab == 2: plan-box := VerticalLayout {
-                                    padding: Theme.base * 0.4;
-                                    spacing: Theme.base * 0.4;
-                                    property <bool> copied;
-                                    HorizontalLayout {
-                                        spacing: Theme.base * 0.4;
-                                        Text {
-                                            horizontal-stretch: 1;
-                                            text: root.plan-name;
-                                            color: Theme.text-muted;
-                                            font-size: Theme.font-size-small;
-                                            vertical-alignment: center;
-                                            overflow: elide;
-                                        }
-                                        ToolButton {
-                                            y: (parent.height - self.height) / 2;
-                                            text: plan-box.copied ? @tr("Copied") : @tr("Copy all");
-                                            tooltip: @tr("Copy the whole plan as Markdown");
-                                            clicked => {
-                                                root.plan-copy();
-                                                plan-box.copied = true;
-                                            }
-                                        }
-                                        ToolButton {
-                                            y: (parent.height - self.height) / 2;
-                                            text: @tr("Save as…");
-                                            clicked => { root.plan-save(); }
-                                        }
-                                    }
-                                    TextEdit {
-                                        vertical-stretch: 1;
-                                        read-only: true;
-                                        wrap: word-wrap;
-                                        text: root.plan-text;
-                                        font-family: Theme.mono-font;
-                                        font-size: Theme.font-size-small;
-                                    }
-                                    Timer {
-                                        interval: 1500ms;
-                                        running: plan-box.copied;
-                                        triggered => { plan-box.copied = false; }
                                     }
                                 }
                             }

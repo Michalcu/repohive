@@ -26,6 +26,8 @@ rfd.workspace = true
 serde.workspace = true
 serde_json = "1.0"
 protocol.workspace = true
+# Splits plans (Markdown) into blocks; the same version Slint uses.
+pulldown-cmark = { version = "0.13", default-features = false }
 slint = { workspace = true, features = ["unstable-winit-030"] }
 swash.workspace = true
 tracing.workspace = true

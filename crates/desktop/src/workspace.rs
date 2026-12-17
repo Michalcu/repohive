@@ -28,8 +28,8 @@ use crate::settings_page;
 use crate::terminal::input::{Modifiers, MouseButton, MouseKind};
 use crate::terminal::{Request, TerminalView};
 use crate::{
-    CommitRow, DiffRow, GraphSegment, HiddenItem, RepoChoice, SessionHeader, SessionItem,
-    SwitchItem, Texts, WorkspaceWindow, util,
+    CommitRow, DiffRow, GraphSegment, HiddenItem, PlanBlock, RepoChoice, SessionHeader,
+    SessionItem, SwitchItem, Texts, WorkspaceWindow, plan, util,
 };
 use infrastructure::remote::client::RemoteClient;
 use infrastructure::store::Persist;
@@ -166,8 +166,22 @@ pub struct Workspace {
     /// The minute the times in the session tree were computed for.
     shown_minute: Cell<i64>,
     timers: RefCell<Vec<slint::Timer>>,
-    /// The plan shown in the panel and the conversation it belongs to.
-    plan: RefCell<(String, Option<claude::Plan>)>,
+    /// Plans of the conversations shown in this window, by Claude ID.
+    plans: RefCell<HashMap<String, PlanEntry>>,
+    /// The conversation whose plan the window shows.
+    plan_shown: RefCell<String>,
+}
+
+/// What the window knows of a conversation's plan.
+#[derive(Default)]
+struct PlanEntry {
+    plan: Option<claude::Plan>,
+    /// The text before the last update, while that update's changes are
+    /// marked.
+    previous: Option<String>,
+    updated: Option<chrono::DateTime<chrono::Local>>,
+    /// Changed since the plan panel last showed it.
+    unseen: bool,
 }
 
 impl Workspace {
@@ -232,7 +246,8 @@ impl Workspace {
             zoom_rest: Cell::new(0.0),
             shown_minute: Cell::new(0),
             timers: RefCell::new(Vec::new()),
-            plan: RefCell::new((String::new(), None)),
+            plans: RefCell::new(HashMap::new()),
+            plan_shown: RefCell::new(String::new()),
             id,
             path,
             path_text,
@@ -468,6 +483,7 @@ impl Workspace {
             .global::<crate::Theme>()
             .set_chosen_accent(util::accent_color(&config.accent));
         self.window.set_side_width(config.side_panel_width);
+        self.window.set_plan_width(config.plan_panel_width);
         self.window.set_shell_height(config.shell_panel_height);
         let label = match self.host.remote() {
             Some(remote) => format!("{}:{}", remote.host, self.path.display()),
@@ -886,17 +902,46 @@ impl Workspace {
         window.on_side_tab_changed({
             let weak = weak.clone();
             move |tab| {
-                if let Some(ws) = weak.upgrade() {
-                    match tab {
-                        1 => ws.load_commits(),
-                        2 => ws.load_plan(),
-                        _ => {}
-                    }
+                if let Some(ws) = weak.upgrade()
+                    && tab == 1
+                {
+                    ws.load_commits();
                 }
             }
         });
         window.on_plan_copy(with!(weak, |ws| ws.copy_plan()));
         window.on_plan_save(with!(weak, |ws| ws.save_plan()));
+        window.on_plan_hide_marks(with!(weak, |ws| ws.hide_plan_marks()));
+        window.on_plan_link({
+            let weak = weak.clone();
+            move |url| {
+                if let Some(ws) = weak.upgrade() {
+                    ws.handle_request(Pane::Claude, Request::OpenUrl(url.to_string()));
+                }
+            }
+        });
+        window.on_plan_toggled({
+            let weak = weak.clone();
+            move |visible| {
+                if let Some(ws) = weak.upgrade()
+                    && visible
+                {
+                    ws.plan_looked_at();
+                    ws.load_plan();
+                }
+            }
+        });
+        window.on_plan_resized({
+            let weak = weak.clone();
+            move |width| {
+                if let Some(ws) = weak.upgrade()
+                    && let Some(app) = ws.app()
+                {
+                    app.config.borrow_mut().plan_panel_width = width;
+                    app.save_config();
+                }
+            }
+        });
         window.on_side_file_selected({
             let weak = weak.clone();
             move |repo, file| {
@@ -2706,7 +2751,31 @@ impl Workspace {
         );
     }
 
+    /// Takes a plan read for a conversation: remembers the version before
+    /// when it changed, and shows it if the conversation is in front.
     fn show_plan(&self, claude_id: String, plan: Option<claude::Plan>) {
+        let changed = {
+            let mut plans = self.plans.borrow_mut();
+            let entry = plans.entry(claude_id.clone()).or_default();
+            if entry.plan == plan {
+                false
+            } else {
+                match (&entry.plan, &plan) {
+                    (Some(old), Some(new)) if old.text != new.text => {
+                        entry.previous = Some(old.text.clone());
+                        entry.updated = Some(chrono::Local::now());
+                        entry.unseen = !self.window.get_plan_visible();
+                    }
+                    (None, Some(_)) | (Some(_), None) => {
+                        entry.previous = None;
+                        entry.updated = None;
+                    }
+                    _ => {}
+                }
+                entry.plan = plan;
+                true
+            }
+        };
         let active = self
             .active
             .borrow()
@@ -2714,46 +2783,97 @@ impl Workspace {
             .and_then(|key| self.sessions.find(key))
             .map(|item| item.claude_id)
             .unwrap_or_default();
-        if active != claude_id {
-            // The answer came for a session that is no longer in front.
+        if active == claude_id && (changed || *self.plan_shown.borrow() != claude_id) {
+            self.render_plan(&claude_id);
+        }
+    }
+
+    /// Fills the plan button and panel with a conversation's plan.
+    fn render_plan(&self, claude_id: &str) {
+        *self.plan_shown.borrow_mut() = claude_id.to_owned();
+        let plans = self.plans.borrow();
+        let entry = plans.get(claude_id);
+        let Some(plan) = entry.and_then(|entry| entry.plan.as_ref()) else {
+            self.window.set_plan_name("".into());
+            self.window.set_plan_text("".into());
+            self.window.set_plan_blocks(ModelRc::default());
+            self.window.set_plan_updated("".into());
+            self.window.set_plan_marks(false);
+            self.window.set_plan_dot(false);
+            self.window.set_plan_visible(false);
             return;
-        }
-        {
-            let shown = self.plan.borrow();
-            if shown.0 == claude_id && shown.1 == plan {
-                // Unchanged; setting the text again would lose the selection.
-                return;
-            }
-        }
-        let name = plan
-            .as_ref()
-            .and_then(|plan| plan.path.rsplit(['/', '\\']).next().map(str::to_owned))
+        };
+        let entry = entry.expect("entry with a plan");
+        let name = plan.path.rsplit(['/', '\\']).next().unwrap_or_default();
+        let current = plan::blocks(&plan.text);
+        let marked = match &entry.previous {
+            Some(previous) => plan::compare(&plan::blocks(previous), &current),
+            None => current
+                .into_iter()
+                .map(|block| (block, plan::Change::Same))
+                .collect(),
+        };
+        let rows: Vec<PlanBlock> = marked
+            .into_iter()
+            .map(|(block, change)| plan_row(block, change))
+            .collect();
+        let updated = entry
+            .updated
+            .map(|time| {
+                self.window
+                    .global::<Texts>()
+                    .invoke_plan_updated(time.format("%H:%M").to_string().into())
+            })
             .unwrap_or_default();
         self.window.set_plan_name(name.into());
-        self.window.set_plan_text(
-            plan.as_ref()
-                .map(|plan| plan.text.as_str())
-                .unwrap_or_default()
-                .into(),
-        );
-        if plan.is_none() && self.window.get_side_tab() == 2 {
-            self.window.set_side_tab(0);
+        // Unchanged text keeps the selection of the Markdown view.
+        if self.window.get_plan_text().as_str() != plan.text {
+            self.window.set_plan_text(plan.text.as_str().into());
         }
-        *self.plan.borrow_mut() = (claude_id, plan);
+        self.window
+            .set_plan_blocks(ModelRc::new(VecModel::from(rows)));
+        self.window.set_plan_updated(updated);
+        self.window.set_plan_marks(entry.previous.is_some());
+        self.window.set_plan_dot(entry.unseen);
+    }
+
+    /// The plan panel shows the plan: its changes are no longer unseen.
+    fn plan_looked_at(&self) {
+        let shown = self.plan_shown.borrow().clone();
+        if let Some(entry) = self.plans.borrow_mut().get_mut(&shown) {
+            entry.unseen = false;
+        }
+        self.window.set_plan_dot(false);
+    }
+
+    fn hide_plan_marks(&self) {
+        let shown = self.plan_shown.borrow().clone();
+        if let Some(entry) = self.plans.borrow_mut().get_mut(&shown) {
+            entry.previous = None;
+        }
+        self.render_plan(&shown);
+    }
+
+    fn shown_plan(&self) -> Option<claude::Plan> {
+        let shown = self.plan_shown.borrow().clone();
+        self.plans
+            .borrow()
+            .get(&shown)
+            .and_then(|entry| entry.plan.clone())
     }
 
     fn copy_plan(&self) {
         let Some(app) = self.app() else { return };
-        let Some(text) = self.plan.borrow().1.as_ref().map(|plan| plan.text.clone()) else {
+        let Some(plan) = self.shown_plan() else {
             return;
         };
-        if let Err(error) = app.with_clipboard(|clipboard| clipboard.set_text(text)) {
+        if let Err(error) = app.with_clipboard(|clipboard| clipboard.set_text(plan.text)) {
             self.show_error("clipboard", &error);
         }
     }
 
     fn save_plan(&self) {
-        let Some(plan) = self.plan.borrow().1.clone() else {
+        let Some(plan) = self.shown_plan() else {
             return;
         };
         let name = plan
@@ -3388,4 +3508,27 @@ fn graph_segments(row: &GraphRow) -> Vec<GraphSegment> {
             tint: util::parse_color(LANE_COLORS[lane]),
         })
         .collect()
+}
+
+/// A block of a plan as the panel draws it: inline Markdown where Slint can
+/// draw it, plain text otherwise.
+fn plan_row(block: plan::Block, change: plan::Change) -> PlanBlock {
+    let removed = change == plan::Change::Removed;
+    let text = if block.source.is_empty() || removed {
+        slint::StyledText::from_plain_text(&block.plain)
+    } else {
+        slint::StyledText::from_markdown(&block.source)
+            .unwrap_or_else(|_| slint::StyledText::from_plain_text(&block.plain))
+    };
+    PlanBlock {
+        kind: block.kind.name().into(),
+        level: block.level as i32,
+        marker: block.marker.into(),
+        text,
+        change: match change {
+            plan::Change::Same => 0,
+            plan::Change::Added => 1,
+            plan::Change::Removed => 2,
+        },
+    }
 }
