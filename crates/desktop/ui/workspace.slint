@@ -1,7 +1,7 @@
 import { Button, LineEdit, ComboBox } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Texts } from "texts.slint";
-import { SessionItem, SwitchItem, SessionHeader, ShortcutHint, GitRow, DiffRow, CommitRow, HiddenItem, RepoChoice, ShellTab, PlanBlock } from "types.slint";
+import { SessionItem, SwitchItem, SessionHeader, ShortcutHint, GitRow, DiffRow, CommitRow, HiddenItem, RepoChoice, ShellTab } from "types.slint";
 import { StatusMark, StatusPill, ToolButton, TabButton, Muted, WorkspaceBadge, KeyCaps } from "widgets.slint";
 import { ShellPanel, TerminalArea } from "terminal.slint";
 import { GitPage, ChangeList, CommitList, RepoPicker } from "git.slint";
@@ -323,7 +323,7 @@ export component WorkspaceWindow inherits Window {
     // empty when it has none, its Markdown and its blocks for drawing.
     in property <string> plan-name;
     in property <string> plan-text;
-    in property <[PlanBlock]> plan-blocks;
+    in property <styled-text> plan-document;
     in property <string> plan-updated;
     in property <bool> plan-marks;
     // The plan changed since it was last shown.
@@ -968,7 +968,7 @@ export component WorkspaceWindow inherits Window {
                         if root.has-session && root.plan-visible: PlanPanel {
                             width: root.plan-width;
                             name: root.plan-name;
-                            blocks: root.plan-blocks;
+                            document: root.plan-document;
                             text: root.plan-text;
                             updated: root.plan-updated;
                             marks: root.plan-marks;

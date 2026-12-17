@@ -28,8 +28,8 @@ use crate::settings_page;
 use crate::terminal::input::{Modifiers, MouseButton, MouseKind};
 use crate::terminal::{Request, TerminalView};
 use crate::{
-    CommitRow, DiffRow, GraphSegment, HiddenItem, PlanBlock, RepoChoice, SessionHeader,
-    SessionItem, SwitchItem, Texts, WorkspaceWindow, plan, util,
+    CommitRow, DiffRow, GraphSegment, HiddenItem, RepoChoice, SessionHeader, SessionItem,
+    SwitchItem, Texts, WorkspaceWindow, plan, util,
 };
 use infrastructure::remote::client::RemoteClient;
 use infrastructure::store::Persist;
@@ -180,6 +180,9 @@ struct PlanEntry {
     /// marked.
     previous: Option<String>,
     updated: Option<chrono::DateTime<chrono::Local>>,
+    /// The last update replaced the plan with a new one (a new plan mode in
+    /// the same conversation writes the same file): nothing is marked.
+    fresh: bool,
     /// Changed since the plan panel last showed it.
     unseen: bool,
 }
@@ -484,6 +487,11 @@ impl Workspace {
             .set_chosen_accent(util::accent_color(&config.accent));
         self.window.set_side_width(config.side_panel_width);
         self.window.set_plan_width(config.plan_panel_width);
+        // The plan's headings take the accent.
+        let shown = self.plan_shown.borrow().clone();
+        if !shown.is_empty() {
+            self.render_plan(&shown);
+        }
         self.window.set_shell_height(config.shell_panel_height);
         let label = match self.host.remote() {
             Some(remote) => format!("{}:{}", remote.host, self.path.display()),
@@ -2762,12 +2770,16 @@ impl Workspace {
             } else {
                 match (&entry.plan, &plan) {
                     (Some(old), Some(new)) if old.text != new.text => {
-                        entry.previous = Some(old.text.clone());
+                        let fresh =
+                            plan::is_new(&plan::blocks(&old.text), &plan::blocks(&new.text));
+                        entry.previous = (!fresh).then(|| old.text.clone());
+                        entry.fresh = fresh;
                         entry.updated = Some(chrono::Local::now());
                         entry.unseen = !self.window.get_plan_visible();
                     }
                     (None, Some(_)) | (Some(_), None) => {
                         entry.previous = None;
+                        entry.fresh = false;
                         entry.updated = None;
                     }
                     _ => {}
@@ -2796,7 +2808,7 @@ impl Workspace {
         let Some(plan) = entry.and_then(|entry| entry.plan.as_ref()) else {
             self.window.set_plan_name("".into());
             self.window.set_plan_text("".into());
-            self.window.set_plan_blocks(ModelRc::default());
+            self.window.set_plan_document(Default::default());
             self.window.set_plan_updated("".into());
             self.window.set_plan_marks(false);
             self.window.set_plan_dot(false);
@@ -2813,16 +2825,33 @@ impl Workspace {
                 .map(|block| (block, plan::Change::Same))
                 .collect(),
         };
-        let rows: Vec<PlanBlock> = marked
-            .into_iter()
-            .map(|(block, change)| plan_row(block, change))
-            .collect();
+        let theme = self.window.global::<crate::Theme>();
+        let hex = |color: slint::Color| {
+            format!(
+                "#{:02x}{:02x}{:02x}",
+                color.red(),
+                color.green(),
+                color.blue()
+            )
+        };
+        let colors = plan::Colors {
+            heading: hex(theme.get_accent()),
+            muted: hex(theme.get_text_muted()),
+            added: hex(theme.get_success()),
+            removed: hex(theme.get_danger()),
+        };
+        let document = slint::StyledText::from_markdown(&plan::document(&marked, &colors))
+            .unwrap_or_else(|_| slint::StyledText::from_plain_text(&plan.text));
         let updated = entry
             .updated
             .map(|time| {
-                self.window
-                    .global::<Texts>()
-                    .invoke_plan_updated(time.format("%H:%M").to_string().into())
+                let time = time.format("%H:%M").to_string().into();
+                let texts = self.window.global::<Texts>();
+                if entry.fresh {
+                    texts.invoke_plan_new(time)
+                } else {
+                    texts.invoke_plan_updated(time)
+                }
             })
             .unwrap_or_default();
         self.window.set_plan_name(name.into());
@@ -2830,8 +2859,7 @@ impl Workspace {
         if self.window.get_plan_text().as_str() != plan.text {
             self.window.set_plan_text(plan.text.as_str().into());
         }
-        self.window
-            .set_plan_blocks(ModelRc::new(VecModel::from(rows)));
+        self.window.set_plan_document(document);
         self.window.set_plan_updated(updated);
         self.window.set_plan_marks(entry.previous.is_some());
         self.window.set_plan_dot(entry.unseen);
@@ -3508,27 +3536,4 @@ fn graph_segments(row: &GraphRow) -> Vec<GraphSegment> {
             tint: util::parse_color(LANE_COLORS[lane]),
         })
         .collect()
-}
-
-/// A block of a plan as the panel draws it: inline Markdown where Slint can
-/// draw it, plain text otherwise.
-fn plan_row(block: plan::Block, change: plan::Change) -> PlanBlock {
-    let removed = change == plan::Change::Removed;
-    let text = if block.source.is_empty() || removed {
-        slint::StyledText::from_plain_text(&block.plain)
-    } else {
-        slint::StyledText::from_markdown(&block.source)
-            .unwrap_or_else(|_| slint::StyledText::from_plain_text(&block.plain))
-    };
-    PlanBlock {
-        kind: block.kind.name().into(),
-        level: block.level as i32,
-        marker: block.marker.into(),
-        text,
-        change: match change {
-            plan::Change::Same => 0,
-            plan::Change::Added => 1,
-            plan::Change::Removed => 2,
-        },
-    }
 }

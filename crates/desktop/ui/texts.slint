@@ -266,12 +266,18 @@ export global Texts {
 
     // How long a session has been in its status, short: "now", "4 min",
     // "2 h", "3 d".
-    // When a workspace was last opened, relative while recent.
     // When a session's plan last changed, e.g. "Updated 13:52".
     public pure function plan-updated(time: string) -> string {
         return @tr("Updated {}", time);
     }
 
+    // When a session got a new plan in place of the one before, e.g.
+    // "New plan 13:52".
+    public pure function plan-new(time: string) -> string {
+        return @tr("New plan {}", time);
+    }
+
+    // When a workspace was last opened, relative while recent.
     public pure function opened(minutes: int, date: string) -> string {
         if minutes < 0 {
             return "";

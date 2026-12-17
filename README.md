@@ -61,9 +61,11 @@ repositories at once. It works just as well with a single repository or a folder
 - **The session's plan.** When a session has a plan (plan mode), a Plan button in its
   header opens all of it next to the terminal, not only the part Claude Code fits into the
   terminal, so you can read it while you write to Claude. It is formatted (headings, lists,
-  code, tables) or shown as the original Markdown; select and copy any part, copy it all or
-  save it as a file. When Claude changes the plan, the panel follows: added and changed parts
-  are marked green, removed ones red, and the button shows a dot while the panel is closed.
+  code, tables) or shown as the original Markdown; select any part of it, across paragraphs,
+  and copy it (Ctrl+C, Ctrl+Shift+C or the right-click menu), copy it all or save it as a
+  file. When Claude changes the plan, the panel follows: added and changed parts are marked
+  green, removed ones red and crossed out, and the button shows a dot while the panel is
+  closed. A new plan in the same session (it replaces the file) shows as new, unmarked.
   Also on a remote workspace.
 - **Workspaces on other computers.** Connect to a Linux server over SSH (your
   `~/.ssh/config`, keys and ssh-agent apply), choose a folder there and work as if it were

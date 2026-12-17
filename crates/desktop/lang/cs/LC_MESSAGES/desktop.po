@@ -951,3 +951,9 @@ msgstr "Plán této session; od posledního zobrazení se změnil"
 
 msgid "Updated {}"
 msgstr "Aktualizováno {}"
+
+msgid "New plan {}"
+msgstr "Nový plán {}"
+
+msgid "Select all"
+msgstr "Vybrat vše"

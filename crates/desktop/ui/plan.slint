@@ -1,87 +1,16 @@
 // The plan of a session (plan mode) in a panel next to its terminal:
 // formatted or as the original Markdown, with the changes of the last
-// update marked.
+// update marked. The formatted plan is one styled text, so that a selection
+// can run across all of it.
 
 import { ScrollView, TextEdit } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { PlanBlock } from "types.slint";
 import { ToolButton, TabButton } from "widgets.slint";
-
-component PlanBlockView inherits Rectangle {
-    in property <PlanBlock> block;
-    callback link-clicked(url: string);
-    property <bool> heading: root.block.kind == "heading";
-    property <bool> boxed: root.block.kind == "code" || root.block.kind == "table";
-    property <bool> removed: root.block.change == 2;
-    property <length> depth: Theme.base * 1.3 * max(0, root.block.level - 1);
-    property <length> font-size: !root.heading ? Theme.font-size-body
-        : root.block.level <= 1 ? Theme.base * 1.45
-        : root.block.level == 2 ? Theme.base * 1.2
-        : Theme.base * 1.05;
-
-    // The mark of a change, left of the block.
-    if root.block.change != 0: Rectangle {
-        x: 0;
-        width: 3px;
-        height: parent.height;
-        border-radius: 1.5px;
-        background: root.removed ? Theme.danger : Theme.success;
-    }
-    HorizontalLayout {
-        padding-left: Theme.base * 0.6 + (root.block.kind == "item" ? root.depth : root.block.level > 0 && !root.heading ? root.depth + Theme.base * 1.7 : 0);
-        padding-right: Theme.base * 0.3;
-        padding-top: root.heading ? (root.block.level <= 2 ? Theme.base * 0.9 : Theme.base * 0.6) : Theme.base * 0.25;
-        padding-bottom: root.heading ? Theme.base * 0.2 : Theme.base * 0.25;
-        spacing: Theme.base * 0.4;
-        opacity: root.removed ? 0.55 : 1;
-        if root.block.kind == "item": Text {
-            width: Theme.base * 1.3;
-            text: root.block.marker;
-            color: Theme.text-muted;
-            horizontal-alignment: right;
-            font-size: Theme.font-size-body;
-        }
-        if root.block.kind == "rule": Rectangle {
-            height: Theme.base * 0.8;
-            Rectangle {
-                height: 1px;
-                background: Theme.border;
-            }
-        }
-        if root.block.kind == "quote": Rectangle {
-            width: 3px;
-            background: Theme.border;
-        }
-        if root.boxed: Rectangle {
-            horizontal-stretch: 1;
-            background: Theme.background;
-            border-radius: Theme.radius;
-            HorizontalLayout {
-                padding: Theme.base * 0.5;
-                StyledText {
-                    text: root.block.text;
-                    selectable: true;
-                    default-color: Theme.text;
-                    default-font-family: Theme.mono-font;
-                    default-font-size: Theme.font-size-small;
-                }
-            }
-        }
-        if !root.boxed && root.block.kind != "rule": StyledText {
-            horizontal-stretch: 1;
-            text: root.block.text;
-            selectable: true;
-            default-color: root.removed ? Theme.danger : root.block.kind == "quote" ? Theme.text-muted : Theme.text;
-            default-font-size: root.font-size;
-            link-color: Theme.accent;
-            link-clicked(url) => { root.link-clicked(url); }
-        }
-    }
-}
 
 export component PlanPanel inherits Rectangle {
     in property <string> name;
-    in property <[PlanBlock]> blocks;
+    // The formatted plan.
+    in property <styled-text> document;
     // The original Markdown.
     in property <string> text;
     // When the plan last changed while the window was open; empty before.
@@ -176,12 +105,43 @@ export component PlanPanel inherits Rectangle {
         if root.formatted: ScrollView {
             vertical-stretch: 1;
             VerticalLayout {
-                padding: Theme.base * 0.6;
-                padding-left: Theme.base * 0.2;
+                padding: Theme.base * 0.8;
                 alignment: start;
-                for block in root.blocks: PlanBlockView {
-                    block: block;
-                    link-clicked(url) => { root.link-clicked(url); }
+                // Ctrl+C and Ctrl+A are the text's own; Ctrl+Shift+C as in
+                // the terminal next to it.
+                FocusScope {
+                    focus-on-click: false;
+                    key-pressed(event) => {
+                        if event.modifiers.control && event.modifiers.shift && (event.text == "c" || event.text == "C") {
+                            document.copy();
+                            return accept;
+                        }
+                        reject
+                    }
+                    VerticalLayout {
+                        ContextMenuArea {
+                            Menu {
+                                MenuItem {
+                                    title: @tr("Copy");
+                                    activated => { document.copy(); }
+                                }
+                                MenuItem {
+                                    title: @tr("Select all");
+                                    activated => { document.select-all(); }
+                                }
+                            }
+                            VerticalLayout {
+                                document := StyledText {
+                                    text: root.document;
+                                    selectable: true;
+                                    default-color: Theme.text;
+                                    default-font-size: Theme.font-size-body;
+                                    link-color: Theme.accent;
+                                    link-clicked(url) => { root.link-clicked(url); }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
