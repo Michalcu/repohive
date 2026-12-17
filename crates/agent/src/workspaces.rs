@@ -74,6 +74,7 @@ impl Daemon {
                 | Request::Branches { .. }
                 | Request::Transcripts { .. }
                 | Request::Title { .. }
+                | Request::Plan { .. }
         )
     }
 
@@ -430,6 +431,18 @@ impl Daemon {
                 let project_dir = self.project_dir(&workspace)?;
                 let title = self.shared().transcripts.title(&project_dir, &claude_id);
                 Ok(Response::Title { title })
+            }
+            Request::Plan {
+                workspace,
+                claude_id,
+            } => {
+                let project_dir = self.project_dir(&workspace)?;
+                let shared = self.shared();
+                let plan = shared
+                    .transcripts
+                    .plan(&shared.claude_config, &project_dir, &claude_id);
+                let (path, text) = plan.map(|plan| (plan.path, plan.text)).unwrap_or_default();
+                Ok(Response::Plan { path, text })
             }
             _ => bail!("not a slow request"),
         }

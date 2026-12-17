@@ -66,7 +66,10 @@ applied in memory at once and saved after a short pause in typing.
   where the encoded path replaces every character other than an ASCII letter or digit with
   `-`. They are read incrementally (they only grow) for titles (`custom-title` before
   `ai-title`), the first user message and the files edited by edit tools, including
-  `<id>/subagents/*.jsonl`.
+  `<id>/subagents/*.jsonl`. The plan of a session (plan mode) is the file the transcript
+  names last in `planFilePath`, or else `plans/<slug>.md` in the Claude Code folder, with the
+  `slug` every record carries; only Markdown files up to 1 MB are read. It is read again
+  with each refresh of the side panel and after `ExitPlanMode`.
 - When Claude Code switches a session to a new ID (`/clear`, a fork), the hook payload carries
   the new ID and the tree item follows it.
 

@@ -150,6 +150,9 @@ export global Texts {
         if code == "git-failed" {
             return @tr("Git reported an error: {}", detail);
         }
+        if code == "plan-save-failed" {
+            return @tr("The plan could not be saved: {}.", detail);
+        }
         if code == "clipboard" {
             return @tr("The clipboard is not available: {}", detail);
         }

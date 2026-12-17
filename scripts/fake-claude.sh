@@ -6,6 +6,7 @@
 #   long TEXT       a turn that keeps working for five minutes
 #   edit PATH       simulates an Edit of PATH (PostToolUse) and appends to the file
 #   ask             ends in waiting for a permission (Notification)
+#   plan            writes a plan to plans/ and names it in the transcript (plan mode)
 #   exit            ends the process
 #
 # With CLAUDE_CONFIG_DIR set explicitly it also writes a small transcript
@@ -122,6 +123,36 @@ while true; do
             record '{"type":"assistant","cwd":sys.argv[2],"message":{"content":[{"type":"tool_use","name":"Edit","input":{"file_path":sys.argv[1]}}]}}' "$path" "$PWD"
             hook PostToolUse ",\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$path\"}"
             printf '%s●%s Update(%s)\n  %s⎿  Added 1 line%s\n\n' "$green" "$reset" "${path#"$PWD"/}" "$dim" "$reset"
+            hook Stop
+            ;;
+        plan)
+            # Plan mode: the plan as a file in plans/, named in the transcript.
+            hook UserPromptSubmit
+            if [[ -n $transcript ]]; then
+                plan_file="$CLAUDE_CONFIG_DIR/plans/fake-plan-${session:0:8}.md"
+                mkdir -p "$CLAUDE_CONFIG_DIR/plans"
+                cat >"$plan_file" <<'PLAN'
+# Rate limiting for login
+
+## Context
+Login has no limit, so a script can try passwords as fast as the API answers.
+
+## Changes
+- `services/api/src/middleware/rate_limit.rs`: a token bucket per IP and per
+  account, 5 attempts per minute, kept in memory.
+- `services/api/src/login.rs`: the middleware in front of `POST /login`; a
+  blocked request gets `429` with `Retry-After`.
+- `services/api/tests/login_limits.rs`: the sixth attempt within a minute is
+  refused, a correct password after the wait works.
+
+## Checks
+1. `cargo test -p api`
+2. Six wrong passwords against a local server, then the right one after 60 s.
+PLAN
+                record '{"type":"attachment","attachment":{"type":"plan_mode","planFilePath":sys.argv[1]}}' "$plan_file"
+            fi
+            printf '%s●%s Here is the plan. Would you like to proceed?\n\n' "$blue" "$reset"
+            hook PostToolUse ',"tool_name":"ExitPlanMode"'
             hook Stop
             ;;
         long\ *) turn "${line#long }" 300 ;;

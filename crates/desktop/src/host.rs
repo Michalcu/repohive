@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
 
 use domain::git::FileChange;
-use infrastructure::claude::{TranscriptIndex, TranscriptSummary};
+use infrastructure::claude::{self, Plan, TranscriptIndex, TranscriptSummary};
 use infrastructure::git::{self, Branches, CommitLog, DiffResult};
 use infrastructure::overview::{self, Overview, OverviewRequest};
 use infrastructure::remote::client::RemoteClient;
@@ -180,6 +180,40 @@ impl Host {
                                     + Duration::from_millis(item.modified.max(0) as u64),
                             })
                             .collect()),
+                        Ok(other) => Err(format!("unexpected answer {other:?}")),
+                        Err(error) => Err(error),
+                    })
+                });
+            }
+        }
+    }
+
+    /// The plan of a conversation; none when it has no plan (or the agent
+    /// is older than 0.3.2 and does not know the request).
+    pub fn plan(&self, claude_id: String, done: Done<Option<Plan>>) {
+        match self {
+            Host::Local {
+                transcripts,
+                project_dir,
+            } => {
+                let (transcripts, project_dir) = (transcripts.clone(), project_dir.clone());
+                spawn(move || {
+                    done(Ok(transcripts.plan(
+                        &claude::config_dir(),
+                        &project_dir,
+                        &claude_id,
+                    )))
+                });
+            }
+            Host::Remote(remote) => {
+                let request = Request::Plan {
+                    workspace: remote.agent_id.clone(),
+                    claude_id,
+                };
+                remote.request(request, move |result| {
+                    done(match result {
+                        Ok(Response::Plan { path, .. }) if path.is_empty() => Ok(None),
+                        Ok(Response::Plan { path, text }) => Ok(Some(Plan { path, text })),
                         Ok(other) => Err(format!("unexpected answer {other:?}")),
                         Err(error) => Err(error),
                     })

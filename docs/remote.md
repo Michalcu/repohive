@@ -84,8 +84,8 @@ attach. Without an image in the clipboard, Ctrl+V reaches Claude Code as usual.
   the server is marked as such) and passes the answer to ssh only.
 - **The agent can do little.** It runs git only with `status`, `diff`, `rev-parse` and
   `log` inside open workspaces, starts only Claude Code with the session command from your
-  settings and your login shell for the terminal below the session, and reads folders and
-  transcripts. There is no request to run a command or to write a file; the only data it
+  settings and your login shell for the terminal below the session, and reads folders,
+  transcripts and the plans they name (Markdown files up to 1 MB). There is no request to run a command or to write a file; the only data it
   writes are its own (session trees, settings, pasted PNG images under a name it picks),
   in folders only your user can open.
 - **What comes from the server is treated as untrusted.** Links in the terminal open only

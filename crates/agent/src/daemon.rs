@@ -374,7 +374,8 @@ impl Daemon {
             | Request::Log { .. }
             | Request::Branches { .. }
             | Request::Transcripts { .. }
-            | Request::Title { .. } => self.answer_slow(request)?,
+            | Request::Title { .. }
+            | Request::Plan { .. } => self.answer_slow(request)?,
             Request::StartShell {
                 workspace,
                 shell,

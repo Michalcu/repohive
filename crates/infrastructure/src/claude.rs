@@ -62,6 +62,20 @@ struct FileState {
     ai_title: String,
     first_message: String,
     edited: Vec<String>,
+    /// The plan file Claude Code named last (`planFilePath`).
+    plan_path: String,
+    /// The conversation's slug; its plan is `plans/<slug>.md`.
+    slug: String,
+}
+
+/// Plans larger than this are not shown.
+const MAX_PLAN: u64 = 1024 * 1024;
+
+/// The plan of a conversation (plan mode): its file and Markdown text.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Plan {
+    pub path: String,
+    pub text: String,
 }
 
 /// Reads transcripts incrementally: they only grow, so each read continues
@@ -172,6 +186,47 @@ impl TranscriptIndex {
         files.sort();
         files
     }
+
+    /// The plan of a conversation, if it has one: the file Claude Code
+    /// named, or else `plans/<slug>.md` in its configuration folder.
+    pub fn plan(&self, config_dir: &Path, project_dir: &Path, session_id: &str) -> Option<Plan> {
+        let state = self.read(&transcript_path(project_dir, session_id))?;
+        let path = if !state.plan_path.is_empty() {
+            PathBuf::from(&state.plan_path)
+        } else if !state.slug.is_empty() {
+            config_dir.join("plans").join(format!("{}.md", state.slug))
+        } else {
+            return None;
+        };
+        read_plan(&path)
+    }
+}
+
+/// A plan file: Markdown only, and only up to `MAX_PLAN`.
+fn read_plan(path: &Path) -> Option<Plan> {
+    if path.extension().is_none_or(|ext| ext != "md") {
+        return None;
+    }
+    let metadata = std::fs::metadata(path).ok()?;
+    if !metadata.is_file() || metadata.len() > MAX_PLAN {
+        return None;
+    }
+    let text = std::fs::read_to_string(path).ok()?;
+    Some(Plan {
+        path: path.to_string_lossy().into_owned(),
+        text,
+    })
+}
+
+/// The string value of `"name":"…"` in a JSON line, without parsing it;
+/// only for values without escapes.
+fn plain_field(line: &[u8], name: &[u8]) -> Option<String> {
+    let start = line.windows(name.len()).position(|window| window == name)? + name.len();
+    let rest = &line[start..];
+    let end = rest
+        .iter()
+        .position(|&byte| byte == b'"' || byte == b'\\')?;
+    (rest.get(end) == Some(&b'"')).then(|| String::from_utf8_lossy(&rest[..end]).into_owned())
 }
 
 fn best_title(state: &FileState) -> String {
@@ -189,6 +244,21 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
 }
 
 fn apply_line(state: &mut FileState, line: &[u8]) {
+    if state.slug.is_empty()
+        && let Some(slug) = plain_field(line, b"\"slug\":\"")
+        && !slug.is_empty()
+        && slug
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+    {
+        state.slug = slug;
+    }
+    if contains(line, b"\"planFilePath\"")
+        && let Ok(record) = serde_json::from_slice::<Value>(line)
+        && let Some(path) = find_key(&record, "planFilePath").and_then(Value::as_str)
+    {
+        state.plan_path = path.to_owned();
+    }
     // Transcripts hold large records; parse only the lines that matter.
     let interesting = contains(line, b"\"custom-title\"")
         || contains(line, b"\"ai-title\"")
@@ -218,6 +288,17 @@ fn apply_line(state: &mut FileState, line: &[u8]) {
         }
         Some("assistant") => collect_edits(&record, &mut state.edited),
         _ => {}
+    }
+}
+
+/// The first value of `key` anywhere in a record.
+fn find_key<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
+    match value {
+        Value::Object(map) => map
+            .get(key)
+            .or_else(|| map.values().find_map(|value| find_key(value, key))),
+        Value::Array(items) => items.iter().find_map(|value| find_key(value, key)),
+        _ => None,
     }
 }
 
@@ -611,6 +692,51 @@ mod tests {
             index.edited_files(&dir, id),
             ["/ws/b.txt", "/ws/c.md", "/ws/svc/src/a.rs"]
         );
+    }
+
+    #[test]
+    fn finds_the_plan_of_a_conversation() {
+        let config = tempdir();
+        let project = config.join("projects").join("ws");
+        std::fs::create_dir_all(&project).unwrap();
+        let id = "11111111-2222-3333-4444-555555555555";
+        let path = transcript_path(&project, id);
+        let index = TranscriptIndex::new();
+
+        // No plan yet: a slug, but no file with it.
+        write_lines(
+            &path,
+            &[json!({"type": "user", "slug": "brave-plan", "message": {"content": "Plan it"}})],
+        );
+        assert_eq!(index.plan(&config, &project, id), None);
+
+        // Plan mode wrote plans/<slug>.md.
+        std::fs::create_dir_all(config.join("plans")).unwrap();
+        std::fs::write(config.join("plans/brave-plan.md"), "# Plan\n- one\n").unwrap();
+        let plan = index.plan(&config, &project, id).unwrap();
+        assert_eq!(plan.text, "# Plan\n- one\n");
+        assert!(plan.path.ends_with("brave-plan.md"));
+
+        // The file Claude Code names wins, wherever it is.
+        let elsewhere = config.join("elsewhere.md");
+        std::fs::write(&elsewhere, "# Other").unwrap();
+        write_lines(
+            &path,
+            &[
+                json!({"type": "attachment", "slug": "brave-plan", "attachment": {
+                    "type": "plan_mode", "planFilePath": elsewhere.to_string_lossy()
+                }}),
+            ],
+        );
+        assert_eq!(index.plan(&config, &project, id).unwrap().text, "# Other");
+
+        // Only Markdown files are read.
+        write_lines(
+            &path,
+            &[json!({"type": "attachment", "attachment": {"planFilePath": "/etc/passwd"}})],
+        );
+        assert_eq!(index.plan(&config, &project, id), None);
+        std::fs::remove_dir_all(&config).unwrap();
     }
 
     #[test]

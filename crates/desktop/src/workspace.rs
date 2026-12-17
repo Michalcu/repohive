@@ -166,6 +166,8 @@ pub struct Workspace {
     /// The minute the times in the session tree were computed for.
     shown_minute: Cell<i64>,
     timers: RefCell<Vec<slint::Timer>>,
+    /// The plan shown in the panel and the conversation it belongs to.
+    plan: RefCell<(String, Option<claude::Plan>)>,
 }
 
 impl Workspace {
@@ -230,6 +232,7 @@ impl Workspace {
             zoom_rest: Cell::new(0.0),
             shown_minute: Cell::new(0),
             timers: RefCell::new(Vec::new()),
+            plan: RefCell::new((String::new(), None)),
             id,
             path,
             path_text,
@@ -883,13 +886,17 @@ impl Workspace {
         window.on_side_tab_changed({
             let weak = weak.clone();
             move |tab| {
-                if let Some(ws) = weak.upgrade()
-                    && tab == 1
-                {
-                    ws.load_commits();
+                if let Some(ws) = weak.upgrade() {
+                    match tab {
+                        1 => ws.load_commits(),
+                        2 => ws.load_plan(),
+                        _ => {}
+                    }
                 }
             }
         });
+        window.on_plan_copy(with!(weak, |ws| ws.copy_plan()));
+        window.on_plan_save(with!(weak, |ws| ws.save_plan()));
         window.on_side_file_selected({
             let weak = weak.clone();
             move |repo, file| {
@@ -1718,6 +1725,7 @@ impl Workspace {
             git.commit_repo = None;
         }
         self.update_commit_repos();
+        self.load_plan();
         self.refresh_sessions();
         self.rebuild_rows();
         if focus_terminal {
@@ -2140,7 +2148,9 @@ impl Workspace {
     /// to show, a title to pick up.
     fn after_hook(&self, event: &HookEvent) {
         let key = event.key.clone();
-        if event.event_name == "PostToolUse" && claude::is_edit_tool(&event.tool_name) {
+        if event.event_name == "PostToolUse"
+            && (claude::is_edit_tool(&event.tool_name) || event.tool_name == "ExitPlanMode")
+        {
             self.request_refresh();
         }
         self.follow_claude_session(event);
@@ -2660,11 +2670,106 @@ impl Workspace {
                 }
                 self.rebuild_rows();
                 self.update_commit_repos();
+                self.load_plan();
             }
             Err(error) => self.show_error("scan-failed", &error),
         }
         if again {
             self.refresh_overview();
+        }
+    }
+
+    /// Asks for the plan of the active session, for the Plan tab.
+    fn load_plan(&self) {
+        let claude_id = self
+            .active
+            .borrow()
+            .as_deref()
+            .and_then(|key| self.sessions.find(key))
+            .map(|item| item.claude_id)
+            .unwrap_or_default();
+        if claude_id.is_empty() {
+            self.show_plan(String::new(), None);
+            return;
+        }
+        let id = self.id.clone();
+        self.host.plan(
+            claude_id.clone(),
+            Box::new(move |result| {
+                post(move |app| {
+                    if let Some(ws) = app.workspaces.borrow().get(&id).cloned() {
+                        // An agent that does not know the request has no plan to show.
+                        ws.show_plan(claude_id, result.ok().flatten());
+                    }
+                });
+            }),
+        );
+    }
+
+    fn show_plan(&self, claude_id: String, plan: Option<claude::Plan>) {
+        let active = self
+            .active
+            .borrow()
+            .as_deref()
+            .and_then(|key| self.sessions.find(key))
+            .map(|item| item.claude_id)
+            .unwrap_or_default();
+        if active != claude_id {
+            // The answer came for a session that is no longer in front.
+            return;
+        }
+        {
+            let shown = self.plan.borrow();
+            if shown.0 == claude_id && shown.1 == plan {
+                // Unchanged; setting the text again would lose the selection.
+                return;
+            }
+        }
+        let name = plan
+            .as_ref()
+            .and_then(|plan| plan.path.rsplit(['/', '\\']).next().map(str::to_owned))
+            .unwrap_or_default();
+        self.window.set_plan_name(name.into());
+        self.window.set_plan_text(
+            plan.as_ref()
+                .map(|plan| plan.text.as_str())
+                .unwrap_or_default()
+                .into(),
+        );
+        if plan.is_none() && self.window.get_side_tab() == 2 {
+            self.window.set_side_tab(0);
+        }
+        *self.plan.borrow_mut() = (claude_id, plan);
+    }
+
+    fn copy_plan(&self) {
+        let Some(app) = self.app() else { return };
+        let Some(text) = self.plan.borrow().1.as_ref().map(|plan| plan.text.clone()) else {
+            return;
+        };
+        if let Err(error) = app.with_clipboard(|clipboard| clipboard.set_text(text)) {
+            self.show_error("clipboard", &error);
+        }
+    }
+
+    fn save_plan(&self) {
+        let Some(plan) = self.plan.borrow().1.clone() else {
+            return;
+        };
+        let name = plan
+            .path
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or("plan.md")
+            .to_owned();
+        let dialog = rfd::FileDialog::new()
+            .set_title("RepoHive")
+            .set_file_name(name)
+            .add_filter("Markdown", &["md"]);
+        if let Some(target) = dialog.save_file()
+            && let Err(error) = std::fs::write(&target, plan.text)
+        {
+            self.show_error("plan-save-failed", &error.to_string());
         }
     }
 

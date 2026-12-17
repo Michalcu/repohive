@@ -566,6 +566,30 @@ fn workspace_sessions_report_their_state() {
     };
     assert_eq!(title, "Hello agent");
 
+    // No plan until plan mode writes one; then the agent finds it through
+    // the transcript.
+    let plan = Request::Plan {
+        workspace: workspace.id.clone(),
+        claude_id: claude_id.clone(),
+    };
+    assert_eq!(
+        connection.request(plan.clone()),
+        Ok(Response::Plan {
+            path: String::new(),
+            text: String::new()
+        })
+    );
+    connection.type_text(channel, "plan\r");
+    connection.wait_event(
+        "plan hook",
+        |e| matches!(e, protocol::Event::Hook { event_name, .. } if event_name == "Stop"),
+    );
+    let Ok(Response::Plan { path, text }) = connection.request(plan) else {
+        panic!("no plan");
+    };
+    assert!(path.ends_with(".md"), "{path}");
+    assert!(text.starts_with("# Rate limiting for login"), "{text}");
+
     // Reopening shows the tree and the state kept by the agent.
     let Ok(Response::Workspace(again)) = connection.request(Request::OpenWorkspace {
         path: root.to_string_lossy().into_owned(),

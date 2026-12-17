@@ -58,6 +58,10 @@ repositories at once. It works just as well with a single repository or a folder
   diff on the git overview. The panel also shows the recent commits of a repository with a
   branch graph (HEAD by default, any local or remote branch on request; repositories can be
   searched by name or path). Its tabs count the session's files and the commits to push.
+- **The session's plan.** When a session has a plan (plan mode), a Plan tab in the side
+  panel shows all of it as Markdown, not only the part Claude Code fits into the terminal:
+  select any part and copy it, copy it all or save it as a file. It follows the plan as
+  Claude changes it, also on a remote workspace.
 - **Workspaces on other computers.** Connect to a Linux server over SSH (your
   `~/.ssh/config`, keys and ssh-agent apply), choose a folder there and work as if it were
   local: Claude Code and git run on the server. Sessions keep running when the connection

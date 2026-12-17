@@ -909,3 +909,21 @@ msgstr "Barva zvýraznění"
 
 msgid "Highlights, selections and the active tab. Buttons and switches always follow the system."
 msgstr "Zvýraznění, výběr a aktivní záložka. Tlačítka a přepínače se vždy řídí systémem."
+
+msgid "Copied"
+msgstr "Zkopírováno"
+
+msgid "Copy all"
+msgstr "Kopírovat vše"
+
+msgid "Copy the whole plan as Markdown"
+msgstr "Zkopírovat celý plán jako Markdown"
+
+msgid "Plan"
+msgstr "Plán"
+
+msgid "Save as…"
+msgstr "Uložit jako…"
+
+msgid "The plan could not be saved: {}."
+msgstr "Plán se nepodařilo uložit: {}."

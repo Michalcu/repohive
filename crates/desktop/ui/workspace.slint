@@ -1,4 +1,4 @@
-import { Button, LineEdit, ComboBox } from "std-widgets.slint";
+import { Button, LineEdit, ComboBox, TextEdit } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Texts } from "texts.slint";
 import { SessionItem, SwitchItem, SessionHeader, ShortcutHint, GitRow, DiffRow, CommitRow, HiddenItem, RepoChoice, ShellTab } from "types.slint";
@@ -318,6 +318,12 @@ export component WorkspaceWindow inherits Window {
 
     in-out property <bool> side-visible: true;
     in-out property <int> side-tab: 0;
+    // The plan of the active session (plan mode): the name of its file,
+    // empty when it has none, and its Markdown.
+    in property <string> plan-name;
+    in property <string> plan-text;
+    callback plan-copy();
+    callback plan-save();
     in-out property <length> side-width: 360px;
     in property <[GitRow]> side-rows;
     // Files the active session changed, and commits to push in the
@@ -973,6 +979,15 @@ export component WorkspaceWindow inherits Window {
                                             root.side-tab-changed(1);
                                         }
                                     }
+                                    if root.plan-name != "": TabButton {
+                                        y: (parent.height - self.height) / 2;
+                                        text: @tr("Plan");
+                                        active: root.side-tab == 2;
+                                        clicked => {
+                                            root.side-tab = 2;
+                                            root.side-tab-changed(2);
+                                        }
+                                    }
                                     Rectangle { }
                                 }
                                 if root.side-tab == 0: ChangeList {
@@ -1018,6 +1033,49 @@ export component WorkspaceWindow inherits Window {
                                     CommitList {
                                         rows: root.commits;
                                         empty-text: root.commits-empty;
+                                    }
+                                }
+                                if root.side-tab == 2: plan-box := VerticalLayout {
+                                    padding: Theme.base * 0.4;
+                                    spacing: Theme.base * 0.4;
+                                    property <bool> copied;
+                                    HorizontalLayout {
+                                        spacing: Theme.base * 0.4;
+                                        Text {
+                                            horizontal-stretch: 1;
+                                            text: root.plan-name;
+                                            color: Theme.text-muted;
+                                            font-size: Theme.font-size-small;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                        }
+                                        ToolButton {
+                                            y: (parent.height - self.height) / 2;
+                                            text: plan-box.copied ? @tr("Copied") : @tr("Copy all");
+                                            tooltip: @tr("Copy the whole plan as Markdown");
+                                            clicked => {
+                                                root.plan-copy();
+                                                plan-box.copied = true;
+                                            }
+                                        }
+                                        ToolButton {
+                                            y: (parent.height - self.height) / 2;
+                                            text: @tr("Save as…");
+                                            clicked => { root.plan-save(); }
+                                        }
+                                    }
+                                    TextEdit {
+                                        vertical-stretch: 1;
+                                        read-only: true;
+                                        wrap: word-wrap;
+                                        text: root.plan-text;
+                                        font-family: Theme.mono-font;
+                                        font-size: Theme.font-size-small;
+                                    }
+                                    Timer {
+                                        interval: 1500ms;
+                                        running: plan-box.copied;
+                                        triggered => { plan-box.copied = false; }
                                     }
                                 }
                             }

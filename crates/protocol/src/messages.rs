@@ -113,6 +113,11 @@ pub enum Request {
         workspace: String,
         claude_id: String,
     },
+    /// The plan of a conversation (plan mode), if it has one.
+    Plan {
+        workspace: String,
+        claude_id: String,
+    },
 
     /// An image pasted into a session's terminal: the agent keeps it in its
     /// own folder and answers with the path, which the client then pastes,
@@ -213,6 +218,11 @@ pub enum Response {
     },
     Title {
         title: String,
+    },
+    /// A plan file and its Markdown; an empty path when there is no plan.
+    Plan {
+        path: String,
+        text: String,
     },
     Path {
         path: String,
