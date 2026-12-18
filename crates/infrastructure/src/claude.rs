@@ -406,6 +406,8 @@ pub struct HookEvent {
     pub agent_id: String,
     pub tool_name: String,
     pub notification_type: String,
+    /// What the user submitted (`UserPromptSubmit`).
+    pub prompt: String,
 }
 
 /// What the status line of a session reports.
@@ -540,6 +542,7 @@ pub fn parse_hook(key: &str, body: &[u8]) -> Option<HookEvent> {
         agent_id: text("agent_id"),
         tool_name: text("tool_name"),
         notification_type: text("notification_type"),
+        prompt: text("prompt"),
     })
 }
 

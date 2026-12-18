@@ -2456,8 +2456,8 @@ impl Workspace {
         });
     }
 
-    /// Ctrl+V in a terminal: files copied in a file manager go into the
-    /// workspace (in Claude's terminal), then as before.
+    /// Ctrl+V in a terminal: files copied in a file manager are pasted (in
+    /// Claude's terminal), then as before.
     fn paste_clipboard(&self, pane: Pane) {
         let Some(app) = self.app() else { return };
         if pane == Pane::Claude {
@@ -2472,10 +2472,24 @@ impl Workspace {
         self.paste_image(pane);
     }
 
-    /// Copies files into the workspace (`.repohive/pastes`, sent to the
-    /// agent for a remote one) and types their paths for Claude.
+    /// Types the paths of files for Claude. A remote session cannot reach
+    /// this computer's files: they are sent to the agent, which keeps them in
+    /// the workspace (`.repohive/pastes`), and their paths there are typed.
     fn paste_files(&self, files: Vec<PathBuf>) {
         use infrastructure::pastes;
+        let Some(remote) = self.host.remote() else {
+            let paths: Vec<String> = files
+                .iter()
+                .map(|file| pastes::for_prompt(&file.to_string_lossy()))
+                .collect();
+            self.pane_view(Pane::Claude)
+                .borrow_mut()
+                .paste(&format!("{} ", paths.join(" ")));
+            return;
+        };
+        let Some(session) = self.active.borrow().clone() else {
+            return;
+        };
         if self.pasting.get() {
             return self.show_error("paste-busy", "");
         }
@@ -2510,16 +2524,13 @@ impl Workspace {
                 &format!("{} MB", pastes::MAX_TOTAL >> 20),
             );
         }
-        let remote = self
-            .host
-            .remote()
-            .map(|remote| (remote.agent_id.clone(), remote.client()));
-        if let Some((_, None)) = remote {
+        let workspace = remote.agent_id.clone();
+        let Some(client) = remote.client() else {
             return self.show_error("paste-file", "not connected");
-        }
+        };
         self.pasting.set(true);
         self.show_upload(&name_of(&files[0]), 0.0);
-        let (id, path) = (self.id.clone(), self.path.clone());
+        let id = self.id.clone();
         std::thread::spawn(move || {
             let progress = |name: String, fraction: f32| {
                 let id = id.clone();
@@ -2534,15 +2545,9 @@ impl Workspace {
             let mut result = Ok(());
             for (file, size) in files.iter().zip(&sizes) {
                 let name = name_of(file);
-                let stored = match &remote {
-                    None => pastes::copy_into(&path, file).map_err(|error| format!("{error:#}")),
-                    Some((workspace, Some(client))) => {
-                        upload(client, workspace, file, &name, *size, |sent| {
-                            progress(name.clone(), (done + sent) as f32 / total.max(1) as f32)
-                        })
-                    }
-                    Some((_, None)) => Err("not connected".to_owned()),
-                };
+                let stored = upload(&client, &workspace, &session, file, &name, *size, |sent| {
+                    progress(name.clone(), (done + sent) as f32 / total.max(1) as f32)
+                });
                 match stored {
                     Ok(stored) => paths.push(pastes::for_prompt(&stored)),
                     Err(error) => {
@@ -2719,6 +2724,7 @@ impl Workspace {
                     agent_id,
                     tool_name,
                     notification_type: String::new(),
+                    prompt: String::new(),
                 };
                 self.after_hook(&event);
             }
@@ -3673,6 +3679,7 @@ fn graph_segments(row: &GraphRow) -> Vec<GraphSegment> {
 fn upload(
     client: &RemoteClient,
     workspace: &str,
+    session: &str,
     file: &std::path::Path,
     name: &str,
     size: u64,
@@ -3685,6 +3692,7 @@ fn upload(
     let id = match client.call(
         protocol::Request::UploadBegin {
             workspace: workspace.to_owned(),
+            key: session.to_owned(),
             name: name.to_owned(),
             size,
         },

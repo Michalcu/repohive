@@ -22,10 +22,12 @@ repositories at once. It works just as well with a single repository or a folder
   of its own. Switching sessions never loses output. Ctrl+Shift+F finds text in the output and
   its history; Ctrl+= / Ctrl+− (or Ctrl+wheel) change the font size.
 - **Paste files for Claude.** Copy files in your file manager and press Ctrl+V in a session:
-  a copy of each goes into the workspace, under `.repohive/pastes/`, and its path is typed for
-  Claude, so it reads them without reaching outside the project. On a remote workspace the
-  files go to the server. Up to 20 files, 25 MB each and 100 MB together; folders are not
-  pasted. `.repohive` ignores itself in git, and pastes go after a week.
+  their paths are typed for Claude. On a remote workspace, where Claude cannot reach your
+  files, they are sent to the server first, into the workspace under `.repohive/pastes/`
+  (which ignores itself in git), so Claude reads them inside the project. A pasted file stays
+  a week if the prompt you send carries its path; delete the path and send something else, and
+  the file goes (unsent ones go after an hour). Up to 20 files, 25 MB each and 100 MB together;
+  folders are not sent.
 - **Shells next to Claude.** Ctrl+Shift+T (or Ctrl+`) opens a terminal with your shell in the
   workspace folder below the session, for the odd `npm install` or `ls`; + adds more shells as
   tabs. On a remote workspace they run on the server and keep running when the connection
@@ -101,8 +103,8 @@ The screenshots use `scripts/fake-claude.sh` in place of Claude Code and a made-
 - **Git is never changed.** Only `status`, `diff`, `rev-parse` and `log` run, always with
   `GIT_OPTIONAL_LOCKS=0`, so refreshing never takes the index lock while agents commit. A test
   guards the list.
-- **Nothing is written into the workspace** but the files you paste, and those only into
-  `.repohive/pastes/`, which ignores itself in git. Hooks and the status line reach Claude
+- **Nothing is written into the workspace** but the files you paste into a remote session,
+  and those only into `.repohive/pastes/`, which ignores itself in git. Hooks and the status line reach Claude
   Code through `claude --settings <file>`, and that file lives in RepoHive's own data folder.
 - **Transcripts are only read.**
 
@@ -151,7 +153,7 @@ prompt, `edit <path>` to simulate an edit and `exit` to end it.
 | Ctrl+Shift+N \* | anywhere | new session |
 | Ctrl+, \* | anywhere | settings (again: back) |
 | Ctrl+Shift+C / V \* | terminal | copy / paste |
-| Ctrl+V | session terminal | files copied in a file manager: paste them (copied into the workspace); an image on a remote workspace: paste it |
+| Ctrl+V | session terminal | files copied in a file manager: paste their paths (on a remote workspace, sent to the server first); an image on a remote workspace: paste it |
 | Ctrl+Shift+G \* | anywhere | git overview filtered to this session (again: back) |
 | Ctrl+Shift+E \* | anywhere | move the keyboard to the session's changed files |
 | Ctrl+Shift+K \* | anywhere | quick switcher: go to a session in any open workspace |

@@ -106,12 +106,15 @@ See [remote.md](remote.md) for what the user sees and the security measures. In 
   falls behind gets a fresh snapshot instead of the output it missed.
 - `agent::workspaces` keeps session trees and states (`domain::tracker`, shared with local
   workspaces) and answers git and transcript requests on threads of their own.
-- **Pasted files** (Ctrl+V with files copied in a file manager) go into the workspace through
+- **Pasted files** (Ctrl+V with files copied in a file manager): a local session gets their
+  paths. For a remote one the app sends them in 1 MB pieces (`UploadBegin`, `UploadChunk`,
+  `UploadEnd`, the frame limit being 16 MB); `agent::uploads` writes them, only into a
+  workspace the connection opened and only as much as announced, through
   `infrastructure::pastes`: `.repohive/pastes/<id>/<name>`, a `.gitignore` of `*` in
-  `.repohive`, no link followed, pastes older than a week removed. The app copies them for a
-  local workspace; for a remote one it sends them in 1 MB pieces (`UploadBegin`,
-  `UploadChunk`, `UploadEnd`, the frame limit being 16 MB) and `agent::uploads` writes them,
-  only into a workspace the connection opened and only as much as announced.
+  `.repohive`, no link followed. Each paste carries an `.unsent` mark with its session key
+  until that session's `UserPromptSubmit` hook: a prompt with its path removes the mark, one
+  without removes the paste. Once a minute the agent removes unsent pastes older than an
+  hour and sent ones older than a week.
 
 ## Attention
 

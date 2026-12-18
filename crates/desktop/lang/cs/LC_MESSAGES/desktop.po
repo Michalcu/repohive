@@ -964,8 +964,8 @@ msgstr "Najednou jde vložit nejvýš {} souborů."
 msgid "Files are still being pasted; wait until they are in."
 msgstr "Soubory se ještě vkládají; počkej, až budou hotové."
 
-msgid "Files pasted with Ctrl+V are copied into the workspace, under .repohive/pastes"
-msgstr "Soubory vložené přes Ctrl+V se kopírují do workspace, do .repohive/pastes"
+msgid "Files pasted with Ctrl+V go to the server, into the workspace's .repohive/pastes"
+msgstr "Soubory vložené přes Ctrl+V jdou na server, do .repohive/pastes ve workspace"
 
 msgid "Pasting {} · {} %"
 msgstr "Vkládám {} · {} %"

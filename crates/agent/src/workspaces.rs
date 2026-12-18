@@ -54,7 +54,7 @@ impl WorkspaceEntry {
 }
 
 /// Session keys become file names; they are UUIDs, nothing else is taken.
-fn check_key(key: &str) -> anyhow::Result<()> {
+pub(crate) fn check_key(key: &str) -> anyhow::Result<()> {
     if key.is_empty()
         || key.len() > 64
         || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
@@ -268,15 +268,21 @@ impl Daemon {
 
     pub fn hook(&self, workspace: &str, key: &str, payload: &str) -> anyhow::Result<Response> {
         let event = claude::parse_hook(key, payload.as_bytes()).context("not a hook call")?;
-        let state = {
+        let (state, path) = {
             let mut workspaces = self.workspaces.lock().expect("workspaces poisoned");
             let entry = workspaces.get_mut(workspace).context("unknown workspace")?;
-            HookKind::of(&event.event_name, &event.notification_type)
+            let path = entry.path.clone();
+            let state = HookKind::of(&event.event_name, &event.notification_type)
                 .and_then(|kind| entry.tracker.hook(key, kind, SystemTime::now()))
-                .map(|(_, after)| after)
+                .map(|(_, after)| after);
+            (state, path)
         };
         if let Some(state) = state {
             self.broadcast_state(workspace, key, state);
+        }
+        // Files pasted into the session stay if the prompt carries them.
+        if event.event_name == "UserPromptSubmit" && event.agent_id.is_empty() {
+            infrastructure::pastes::prompt_sent(&path, key, &event.prompt);
         }
         self.broadcast(
             workspace,
@@ -329,6 +335,21 @@ impl Daemon {
         };
         if let Some((workspace, state)) = found {
             self.broadcast_state(&workspace, key, state);
+        }
+    }
+
+    /// Pasted files the sessions did not send, and old ones, go (once a
+    /// minute).
+    pub fn forget_pastes(&self) {
+        let paths: Vec<PathBuf> = self
+            .workspaces
+            .lock()
+            .expect("workspaces poisoned")
+            .values()
+            .map(|entry| entry.path.clone())
+            .collect();
+        for path in paths {
+            infrastructure::pastes::forget_old(&path);
         }
     }
 

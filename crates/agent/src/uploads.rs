@@ -24,6 +24,8 @@ const ABANDONED: Duration = Duration::from_secs(3600);
 
 pub struct Upload {
     client: u64,
+    /// The session the file is pasted into.
+    key: String,
     workspace: PathBuf,
     name: String,
     size: u64,
@@ -47,9 +49,11 @@ impl Daemon {
         &self,
         client: u64,
         workspace: &str,
+        key: &str,
         name: &str,
         size: u64,
     ) -> anyhow::Result<Response> {
+        crate::workspaces::check_key(key)?;
         if size > pastes::MAX_FILE {
             bail!(
                 "the file is larger than {} MB",
@@ -89,6 +93,7 @@ impl Daemon {
             id,
             Upload {
                 client,
+                key: key.to_owned(),
                 workspace: dir,
                 name: pastes::sanitize_name(name),
                 size,
@@ -147,6 +152,7 @@ impl Daemon {
             workspace,
             partial,
             name,
+            key,
             ..
         } = upload;
         let result = file
@@ -154,7 +160,7 @@ impl Daemon {
             .context("could not write the file")
             .and_then(|()| {
                 drop(file);
-                pastes::finish(&workspace, &partial, &name)
+                pastes::finish(&workspace, &partial, &name, &key)
             });
         match result {
             Ok(path) => Ok(Response::Path { path }),

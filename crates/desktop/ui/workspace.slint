@@ -729,7 +729,7 @@ export component WorkspaceWindow inherits Window {
                                 y: (parent.height - self.height) / 2;
                                 meter: root.paste-progress;
                                 text: root.paste-status;
-                                tooltip: @tr("Files pasted with Ctrl+V are copied into the workspace, under .repohive/pastes");
+                                tooltip: @tr("Files pasted with Ctrl+V go to the server, into the workspace's .repohive/pastes");
                             }
                             if root.header.status == "exited" || root.header.status == "not-started": Button {
                                 text: root.header.status == "exited" ? @tr("Start again") : @tr("Start");

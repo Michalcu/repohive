@@ -610,6 +610,7 @@ fn workspace_sessions_report_their_state() {
 
 #[test]
 fn files_are_uploaded_into_the_workspace() {
+    const KEY: &str = "0b6c4a1e-9f3d-4e2a-8c7b-1d2e3f4a5b6c";
     use base64::Engine;
     use infrastructure::pastes;
     if std::env::var("REPOHIVE_AGENT_SSH").is_ok() {
@@ -632,6 +633,7 @@ fn files_are_uploaded_into_the_workspace() {
     let data: Vec<u8> = (0..2_500_000u32).map(|i| (i * 7 % 251) as u8).collect();
     let Ok(Response::Upload { id }) = connection.request(Request::UploadBegin {
         workspace: workspace.id.clone(),
+        key: KEY.into(),
         name: "../../report v2.bin".into(),
         size: data.len() as u64,
     }) else {
@@ -655,9 +657,42 @@ fn files_are_uploaded_into_the_workspace() {
     let ignore = std::fs::read_to_string(root.join(".repohive/.gitignore")).unwrap();
     assert!(ignore.lines().any(|line| line == "*"));
 
+    // The session's next prompt keeps a paste whose path it carries and
+    // removes one it does not.
+    let Ok(Response::Upload { id }) = connection.request(Request::UploadBegin {
+        workspace: workspace.id.clone(),
+        key: KEY.into(),
+        name: "unsent.txt".into(),
+        size: 2,
+    }) else {
+        panic!("upload not started");
+    };
+    let sent = connection.request(Request::UploadChunk {
+        id,
+        data_base64: encode(b"no"),
+    });
+    assert_eq!(sent, Ok(Response::Done));
+    let Ok(Response::Path { path: unsent }) = connection.request(Request::UploadEnd { id }) else {
+        panic!("upload not finished");
+    };
+    let prompt = serde_json::json!({
+        "hook_event_name": "UserPromptSubmit",
+        "session_id": "5e1f7c2a-3b4d-4c6e-9f8a-7b6c5d4e3f2a",
+        "prompt": format!("what is in \"{path}\"?"),
+    });
+    let hook = connection.request(Request::Hook {
+        workspace: workspace.id.clone(),
+        key: KEY.into(),
+        payload: prompt.to_string(),
+    });
+    assert_eq!(hook, Ok(Response::Done));
+    assert!(root.join(&path).exists(), "sent with the prompt");
+    assert!(!root.join(&unsent).exists(), "left out of the prompt");
+
     // More than announced is refused, and nothing stays behind.
     let Ok(Response::Upload { id }) = connection.request(Request::UploadBegin {
         workspace: workspace.id.clone(),
+        key: KEY.into(),
         name: "small.txt".into(),
         size: 4,
     }) else {
@@ -675,6 +710,7 @@ fn files_are_uploaded_into_the_workspace() {
     // Too large, or a workspace this connection did not open.
     let large = connection.request(Request::UploadBegin {
         workspace: workspace.id.clone(),
+        key: KEY.into(),
         name: "big.iso".into(),
         size: pastes::MAX_FILE + 1,
     });
@@ -682,6 +718,7 @@ fn files_are_uploaded_into_the_workspace() {
     let mut other = Connection::open(false, &state, &[]);
     let foreign = other.request(Request::UploadBegin {
         workspace: workspace.id.clone(),
+        key: KEY.into(),
         name: "x.txt".into(),
         size: 1,
     });

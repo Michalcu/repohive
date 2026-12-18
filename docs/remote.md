@@ -69,13 +69,16 @@ itself: an image in your clipboard is sent to the agent, which keeps it for thre
 private folder (`…/repohive-agent/<host>/pastes/`), and its path is pasted for Claude Code to
 attach. Without an image in the clipboard, Ctrl+V reaches Claude Code as usual.
 
-Files copied in your file manager are pasted the same way on local and remote workspaces:
-RepoHive sends each to the agent in pieces of 1 MB, the agent keeps it in the workspace under
+Files copied in your file manager cannot be read on the server either. RepoHive sends each to
+the agent in pieces of 1 MB, the agent keeps it in the workspace under
 `.repohive/pastes/<id>/<name>` (with a `.gitignore` of `*` in `.repohive`), and its path,
 relative to the workspace, is typed for Claude Code. The agent takes uploads only into a
 workspace the same connection opened, only as many bytes as announced and at most 25 MB a
-file; it never follows a link at `.repohive`. Pastes are removed after a week, unfinished
-uploads after an hour or when the connection ends.
+file; it never follows a link at `.repohive`. A paste belongs to the session it went into:
+when that session submits a prompt (the `UserPromptSubmit` hook carries its text), a paste
+whose path is in it stays for a week and one that is not is removed. Unsent pastes go after
+an hour, unfinished uploads after an hour or when the connection ends. (In a local session
+Ctrl+V types the files' own paths and copies nothing.)
 
 ## Security
 

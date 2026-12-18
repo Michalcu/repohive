@@ -1,13 +1,15 @@
-//! Files pasted into a session's terminal (Ctrl+V with files copied in a
-//! file manager). A copy goes into the workspace, so that Claude Code reads it
+//! Files pasted into the terminal of a remote session (Ctrl+V with files
+//! copied in a file manager). The app sends them and the agent keeps them in
+//! the workspace on its computer, so that Claude Code there reads them
 //! without reaching outside the project: `.repohive/pastes/<id>/<name>`, a
-//! folder of its own per file so that equal names never clash. The app copies
-//! files of a local workspace; the agent writes those it is sent for a
-//! workspace on its computer.
+//! folder of its own per file so that equal names never clash. (A local
+//! session gets the files' own paths.)
 //!
-//! `.repohive` holds a `.gitignore` of `*`, so nothing of it is ever
-//! committed. Nothing here follows a symbolic link: a workspace could carry
-//! `.repohive` as a link to somewhere else.
+//! A paste is unsent until the session it was pasted into submits a prompt:
+//! a prompt with its path keeps it for a week, one without removes it, and
+//! an unsent paste goes after an hour. `.repohive` holds a `.gitignore` of
+//! `*`, so nothing of it is ever committed. Nothing here follows a symbolic
+//! link: a workspace could carry `.repohive` as a link to somewhere else.
 
 use std::fs;
 use std::io::Write;
@@ -24,13 +26,18 @@ pub const MAX_TOTAL: u64 = 100 * 1024 * 1024;
 pub const MAX_FILES: usize = 20;
 /// How much of a file goes to the agent in one request.
 pub const CHUNK: usize = 1024 * 1024;
-/// Pasted files are removed after this long.
+/// Pasted files are removed this long after they were sent.
 const KEEP: Duration = Duration::from_secs(7 * 24 * 3600);
+/// Pasted files whose path no prompt carried are removed after this long.
+const KEEP_UNSENT: Duration = Duration::from_secs(3600);
 /// Files of uploads that never finished are removed after this long.
 const KEEP_PARTIAL: Duration = Duration::from_secs(3600);
 /// Length of the hexadecimal name of a paste's folder.
 const ID_LEN: usize = 12;
 const PARTIAL: &str = ".partial";
+/// In a paste's folder while no prompt carried its path; holds the key of
+/// the session it was pasted into.
+const UNSENT: &str = ".unsent";
 
 fn root(workspace: &Path) -> PathBuf {
     workspace.join(".repohive")
@@ -127,25 +134,60 @@ pub fn new_partial(workspace: &Path) -> anyhow::Result<(PathBuf, fs::File)> {
     Ok((path, file))
 }
 
-/// Moves a finished upload to a folder of its own under `name`; returns its
-/// path relative to the workspace.
-pub fn finish(workspace: &Path, partial: &Path, name: &str) -> anyhow::Result<String> {
-    let target = new_folder(workspace)?.join(sanitize_name(name));
+/// Moves a finished upload, pasted into `session`, to a folder of its own
+/// under `name`; returns its path relative to the workspace.
+pub fn finish(
+    workspace: &Path,
+    partial: &Path,
+    name: &str,
+    session: &str,
+) -> anyhow::Result<String> {
+    let folder = new_folder(workspace)?;
+    fs::write(folder.join(UNSENT), session).context("could not mark the paste")?;
+    let target = folder.join(sanitize_name(name));
     fs::rename(partial, &target)
         .with_context(|| format!("could not move to {}", target.display()))?;
     Ok(relative(workspace, &target))
 }
 
-/// Copies a file of this computer into the workspace; returns its path
-/// relative to the workspace.
-pub fn copy_into(workspace: &Path, source: &Path) -> anyhow::Result<String> {
-    let name = source
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let target = new_folder(workspace)?.join(sanitize_name(&name));
-    fs::copy(source, &target).with_context(|| format!("could not copy {}", source.display()))?;
-    Ok(relative(workspace, &target))
+/// `session` submitted `prompt`: its unsent pastes whose path the prompt
+/// carries are kept, the others removed.
+pub fn prompt_sent(workspace: &Path, session: &str, prompt: &str) {
+    for (id, path) in pastes(workspace) {
+        let mark = path.join(UNSENT);
+        if !fs::symlink_metadata(&mark).is_ok_and(|metadata| metadata.is_file()) {
+            continue;
+        }
+        if fs::read_to_string(&mark).ok().as_deref() != Some(session) {
+            continue;
+        }
+        if prompt.contains(&format!("pastes/{id}/")) {
+            let _ = fs::remove_file(&mark);
+        } else {
+            let _ = fs::remove_dir_all(&path);
+        }
+    }
+}
+
+/// The paste folders of a workspace with their IDs: real folders named as
+/// this module names them.
+fn pastes(workspace: &Path) -> Vec<(String, PathBuf)> {
+    let folder = folder(workspace);
+    if !fs::symlink_metadata(&folder).is_ok_and(|metadata| metadata.is_dir()) {
+        return Vec::new();
+    }
+    let Ok(entries) = fs::read_dir(&folder) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let ours = name.len() == ID_LEN && name.chars().all(|c| c.is_ascii_hexdigit());
+            let dir = fs::symlink_metadata(entry.path()).is_ok_and(|metadata| metadata.is_dir());
+            (ours && dir).then(|| (name, entry.path()))
+        })
+        .collect()
 }
 
 /// A path under the workspace as Claude Code is given it: relative, with `/`.
@@ -171,43 +213,37 @@ pub fn for_prompt(path: &str) -> String {
     }
 }
 
-/// Removes pastes older than a week and uploads that never finished. Only
-/// folders named as this module names them are touched, never a link.
+/// Removes sent pastes older than a week, unsent ones older than an hour
+/// and uploads that never finished. Only folders named as this module names
+/// them are touched, never a link.
 pub fn forget_old(workspace: &Path) {
-    let folder = folder(workspace);
-    if !fs::symlink_metadata(&folder).is_ok_and(|metadata| metadata.is_dir()) {
-        return;
-    }
-    let Ok(entries) = fs::read_dir(&folder) else {
-        return;
-    };
     let now = SystemTime::now();
-    let older = |metadata: &fs::Metadata, keep: Duration| {
-        metadata
-            .modified()
+    let older = |path: &Path, keep: Duration| {
+        fs::symlink_metadata(path)
+            .and_then(|metadata| metadata.modified())
             .is_ok_and(|modified| now.duration_since(modified).unwrap_or_default() > keep)
     };
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let Ok(metadata) = fs::symlink_metadata(entry.path()) else {
-            continue;
+    for (_, path) in pastes(workspace) {
+        let unsent = path.join(UNSENT);
+        // The folder changes when the mark goes, so a sent paste counts
+        // from when it was sent.
+        let expired = if unsent.is_file() {
+            older(&unsent, KEEP_UNSENT)
+        } else {
+            older(&path, KEEP)
         };
-        if !metadata.is_dir() {
-            continue;
+        if expired {
+            let _ = fs::remove_dir_all(&path);
         }
-        if name == PARTIAL {
-            for file in fs::read_dir(entry.path()).into_iter().flatten().flatten() {
-                if fs::symlink_metadata(file.path())
-                    .is_ok_and(|metadata| metadata.is_file() && older(&metadata, KEEP_PARTIAL))
-                {
-                    let _ = fs::remove_file(file.path());
-                }
+    }
+    let partial = folder(workspace).join(PARTIAL);
+    if fs::symlink_metadata(&partial).is_ok_and(|metadata| metadata.is_dir()) {
+        for file in fs::read_dir(&partial).into_iter().flatten().flatten() {
+            let regular =
+                fs::symlink_metadata(file.path()).is_ok_and(|metadata| metadata.is_file());
+            if regular && older(&file.path(), KEEP_PARTIAL) {
+                let _ = fs::remove_file(file.path());
             }
-            continue;
-        }
-        let ours = name.len() == ID_LEN && name.chars().all(|c| c.is_ascii_hexdigit());
-        if ours && older(&metadata, KEEP) {
-            let _ = fs::remove_dir_all(entry.path());
         }
     }
 }
@@ -221,6 +257,15 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    fn upload(workspace: &Path, name: &str, session: &str) -> String {
+        let (partial, mut file) = new_partial(workspace).unwrap();
+        file.write_all(name.as_bytes()).unwrap();
+        drop(file);
+        let path = finish(workspace, &partial, name, session).unwrap();
+        assert!(!partial.exists());
+        path
     }
 
     #[test]
@@ -238,41 +283,45 @@ mod tests {
     }
 
     #[test]
-    fn files_are_copied_into_the_workspace() {
-        let dir = temp("copy");
-        let workspace = dir.join("work");
-        fs::create_dir(&workspace).unwrap();
-        let source = dir.join("my notes.txt");
-        fs::write(&source, "hello").unwrap();
-        let first = copy_into(&workspace, &source).unwrap();
-        let second = copy_into(&workspace, &source).unwrap();
-        assert_ne!(first, second);
-        assert!(first.starts_with(".repohive/pastes/") && first.ends_with("/my notes.txt"));
-        assert_eq!(fs::read_to_string(workspace.join(&first)).unwrap(), "hello");
-        let ignore = fs::read_to_string(workspace.join(".repohive/.gitignore")).unwrap();
-        assert!(ignore.lines().any(|line| line == "*"));
-        assert_eq!(
-            for_prompt(&first),
-            format!("\"{first}\""),
-            "a space is quoted"
-        );
+    fn paths_are_quoted_for_the_prompt() {
         assert_eq!(
             for_prompt(".repohive/pastes/ab/a-b.txt"),
             ".repohive/pastes/ab/a-b.txt"
         );
-        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(
+            for_prompt("/home/me/my notes.txt"),
+            "\"/home/me/my notes.txt\""
+        );
+        assert_eq!(for_prompt("a\"b"), "\"a\\\"b\"");
     }
 
     #[test]
     fn uploads_are_moved_into_place() {
         let dir = temp("upload");
-        let (partial, mut file) = new_partial(&dir).unwrap();
-        file.write_all(b"data").unwrap();
-        drop(file);
-        let path = finish(&dir, &partial, "../x.bin").unwrap();
-        assert!(path.ends_with("/x.bin"), "{path}");
-        assert_eq!(fs::read(dir.join(&path)).unwrap(), b"data");
-        assert!(!partial.exists());
+        let path = upload(&dir, "../x.bin", "s1");
+        assert!(
+            path.starts_with(".repohive/pastes/") && path.ends_with("/x.bin"),
+            "{path}"
+        );
+        assert_eq!(fs::read(dir.join(&path)).unwrap(), b"../x.bin");
+        let ignore = fs::read_to_string(dir.join(".repohive/.gitignore")).unwrap();
+        assert!(ignore.lines().any(|line| line == "*"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_prompt_keeps_its_pastes_and_drops_the_others() {
+        let dir = temp("prompt");
+        let sent = upload(&dir, "sent.txt", "s1");
+        let dropped = upload(&dir, "dropped.txt", "s1");
+        let other = upload(&dir, "other.txt", "s2");
+        prompt_sent(&dir, "s1", &format!("read {} please", for_prompt(&sent)));
+        assert!(dir.join(&sent).exists());
+        assert!(!dir.join(&dropped).parent().unwrap().exists());
+        assert!(dir.join(&other).exists(), "another session's paste stays");
+        // Once sent, a paste stays whatever comes next.
+        prompt_sent(&dir, "s1", "something else");
+        assert!(dir.join(&sent).exists());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -285,9 +334,7 @@ mod tests {
         let workspace = dir.join("work");
         fs::create_dir(&workspace).unwrap();
         std::os::unix::fs::symlink(&elsewhere, workspace.join(".repohive")).unwrap();
-        let source = dir.join("a.txt");
-        fs::write(&source, "a").unwrap();
-        assert!(copy_into(&workspace, &source).is_err());
+        assert!(new_partial(&workspace).is_err());
         assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
         let _ = fs::remove_dir_all(&dir);
     }
@@ -295,9 +342,8 @@ mod tests {
     #[test]
     fn only_old_pastes_are_forgotten() {
         let dir = temp("forget");
-        let source = dir.join("a.txt");
-        fs::write(&source, "a").unwrap();
-        let kept = copy_into(&dir, &source).unwrap();
+        let fresh = upload(&dir, "a.txt", "s1");
+        let unsent = upload(&dir, "b.txt", "s1");
         let pastes = dir.join(".repohive/pastes");
         let old = pastes.join("0123456789ab");
         let foreign = pastes.join("keep-me");
@@ -310,10 +356,17 @@ mod tests {
                 .set_modified(long_ago)
                 .unwrap();
         }
+        let two_hours_ago = SystemTime::now() - Duration::from_secs(2 * 3600);
+        let mark = dir.join(&unsent).parent().unwrap().join(UNSENT);
+        fs::File::open(&mark)
+            .unwrap()
+            .set_modified(two_hours_ago)
+            .unwrap();
         forget_old(&dir);
         assert!(!old.exists());
         assert!(foreign.exists(), "a folder not named as ours stays");
-        assert!(dir.join(kept).exists());
+        assert!(!dir.join(&unsent).exists(), "unsent for two hours");
+        assert!(dir.join(fresh).exists(), "unsent, but only just");
         let _ = fs::remove_dir_all(&dir);
     }
 }

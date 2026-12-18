@@ -131,9 +131,12 @@ pub enum Request {
     /// holds at most 16 MB and the connection also carries the terminals).
     /// The agent keeps it in the workspace, under `.repohive/pastes`, and
     /// answers `UploadEnd` with its path relative to the workspace. Only a
-    /// client that opened the workspace may upload into it.
+    /// client that opened the workspace may upload into it. The next prompt
+    /// of the session keeps the file if it carries the path, else removes it.
     UploadBegin {
         workspace: String,
+        /// The session it is pasted into.
+        key: String,
         name: String,
         /// The whole file, in bytes; more data is refused.
         size: u64,

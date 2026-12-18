@@ -173,6 +173,7 @@ impl Daemon {
     fn watch_idle(&self) {
         loop {
             std::thread::sleep(Duration::from_secs(60));
+            self.forget_pastes();
             let running = self
                 .terminals
                 .lock()
@@ -360,9 +361,10 @@ impl Daemon {
             }
             Request::UploadBegin {
                 workspace,
+                key,
                 name,
                 size,
-            } => self.upload_begin(client, &workspace, &name, size)?,
+            } => self.upload_begin(client, &workspace, &key, &name, size)?,
             Request::UploadChunk { id, data_base64 } => {
                 self.upload_chunk(client, id, &data_base64)?
             }

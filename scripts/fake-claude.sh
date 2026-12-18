@@ -85,7 +85,9 @@ remember_prompt() {
 used=3
 cost=0
 turn() { # text seconds
-    hook UserPromptSubmit
+    local prompt=${1//\\/\\\\}
+    prompt=${prompt//\"/\\\"}
+    hook UserPromptSubmit ",\"prompt\":\"$prompt\""
     remember_prompt "$1"
     printf '%s●%s Thinking about: %s\n' "$blue" "$reset" "$1"
     local end=$((SECONDS + $2)) step=0
