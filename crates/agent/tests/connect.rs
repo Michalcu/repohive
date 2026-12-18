@@ -607,3 +607,87 @@ fn workspace_sessions_report_their_state() {
     connection.close();
     let _ = std::fs::remove_dir_all(&state);
 }
+
+#[test]
+fn files_are_uploaded_into_the_workspace() {
+    use base64::Engine;
+    use infrastructure::pastes;
+    if std::env::var("REPOHIVE_AGENT_SSH").is_ok() {
+        return; // reads the uploaded file from the local disk
+    }
+    let encode = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
+    let state = state_dir("upload");
+    let _ = std::fs::remove_dir_all(&state);
+    let _cleanup = Cleanup(state.clone());
+    let root = state.join("project");
+    std::fs::create_dir_all(&root).unwrap();
+    let mut connection = Connection::open(false, &state, &[]);
+    let Ok(Response::Workspace(workspace)) = connection.request(Request::OpenWorkspace {
+        path: root.to_string_lossy().into_owned(),
+    }) else {
+        panic!("not opened");
+    };
+
+    // A file of a few pieces arrives whole, under its name.
+    let data: Vec<u8> = (0..2_500_000u32).map(|i| (i * 7 % 251) as u8).collect();
+    let Ok(Response::Upload { id }) = connection.request(Request::UploadBegin {
+        workspace: workspace.id.clone(),
+        name: "../../report v2.bin".into(),
+        size: data.len() as u64,
+    }) else {
+        panic!("upload not started");
+    };
+    for chunk in data.chunks(pastes::CHUNK) {
+        let sent = connection.request(Request::UploadChunk {
+            id,
+            data_base64: encode(chunk),
+        });
+        assert_eq!(sent, Ok(Response::Done));
+    }
+    let Ok(Response::Path { path }) = connection.request(Request::UploadEnd { id }) else {
+        panic!("upload not finished");
+    };
+    assert!(
+        path.starts_with(".repohive/pastes/") && path.ends_with("/report v2.bin"),
+        "{path}"
+    );
+    assert_eq!(std::fs::read(root.join(&path)).unwrap(), data);
+    let ignore = std::fs::read_to_string(root.join(".repohive/.gitignore")).unwrap();
+    assert!(ignore.lines().any(|line| line == "*"));
+
+    // More than announced is refused, and nothing stays behind.
+    let Ok(Response::Upload { id }) = connection.request(Request::UploadBegin {
+        workspace: workspace.id.clone(),
+        name: "small.txt".into(),
+        size: 4,
+    }) else {
+        panic!("upload not started");
+    };
+    let refused = connection.request(Request::UploadChunk {
+        id,
+        data_base64: encode(b"too long"),
+    });
+    assert!(refused.is_err(), "{refused:?}");
+    assert!(connection.request(Request::UploadEnd { id }).is_err());
+    let partial = std::fs::read_dir(root.join(".repohive/pastes/.partial")).unwrap();
+    assert_eq!(partial.count(), 0);
+
+    // Too large, or a workspace this connection did not open.
+    let large = connection.request(Request::UploadBegin {
+        workspace: workspace.id.clone(),
+        name: "big.iso".into(),
+        size: pastes::MAX_FILE + 1,
+    });
+    assert!(large.is_err(), "{large:?}");
+    let mut other = Connection::open(false, &state, &[]);
+    let foreign = other.request(Request::UploadBegin {
+        workspace: workspace.id.clone(),
+        name: "x.txt".into(),
+        size: 1,
+    });
+    assert!(foreign.is_err(), "{foreign:?}");
+    other.close();
+
+    assert_eq!(connection.request(Request::Shutdown), Ok(Response::Done));
+    connection.close();
+}

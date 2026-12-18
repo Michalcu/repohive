@@ -324,6 +324,9 @@ export component WorkspaceWindow inherits Window {
     in property <string> plan-name;
     in property <string> plan-text;
     in property <styled-text> plan-document;
+    // Files pasted with Ctrl+V on their way into the workspace.
+    in property <string> paste-status;
+    in property <float> paste-progress;
     in property <string> plan-updated;
     in property <bool> plan-marks;
     // The plan changed since it was last shown.
@@ -722,6 +725,12 @@ export component WorkspaceWindow inherits Window {
                                 tooltip: @tr("Estimated cost of the session");
                             }
                             Rectangle { horizontal-stretch: 1; }
+                            if root.paste-status != "": InfoChip {
+                                y: (parent.height - self.height) / 2;
+                                meter: root.paste-progress;
+                                text: root.paste-status;
+                                tooltip: @tr("Files pasted with Ctrl+V are copied into the workspace, under .repohive/pastes");
+                            }
                             if root.header.status == "exited" || root.header.status == "not-started": Button {
                                 text: root.header.status == "exited" ? @tr("Start again") : @tr("Start");
                                 primary: true;

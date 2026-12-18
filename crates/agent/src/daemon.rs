@@ -74,6 +74,8 @@ pub struct Daemon {
     clients: Mutex<HashMap<u64, SyncSender<Frame>>>,
     next_client: AtomicU64,
     last_activity: Mutex<Instant>,
+    pub(crate) uploads: Mutex<crate::uploads::Uploads>,
+    pub(crate) next_upload: AtomicU64,
 }
 
 pub fn run() -> anyhow::Result<()> {
@@ -123,6 +125,8 @@ pub fn run() -> anyhow::Result<()> {
         clients: Mutex::new(HashMap::new()),
         next_client: AtomicU64::new(1),
         last_activity: Mutex::new(Instant::now()),
+        uploads: Mutex::new(HashMap::new()),
+        next_upload: AtomicU64::new(1),
     });
     {
         let daemon = daemon.clone();
@@ -211,6 +215,7 @@ impl Daemon {
             .expect("clients poisoned")
             .remove(&client);
         self.client_gone(client);
+        self.uploads_gone(client);
         for list in self
             .subscribers
             .lock()
@@ -353,6 +358,15 @@ impl Daemon {
                 let path = crate::images::save(&self.paths.dir, &png_base64)?;
                 Response::Path { path }
             }
+            Request::UploadBegin {
+                workspace,
+                name,
+                size,
+            } => self.upload_begin(client, &workspace, &name, size)?,
+            Request::UploadChunk { id, data_base64 } => {
+                self.upload_chunk(client, id, &data_base64)?
+            }
+            Request::UploadEnd { id } => self.upload_end(client, id)?,
             Request::OpenWorkspace { path } => self.open_workspace(client, &path)?,
             Request::SaveTree { workspace, tree } => self.save_tree(client, &workspace, tree)?,
             Request::StartSession(start) => self.start_session(start)?,

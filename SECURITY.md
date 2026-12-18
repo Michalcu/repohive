@@ -38,6 +38,8 @@ Workspaces on other computers are reached over the system's OpenSSH client; see
 The agent can only do what RepoHive needs: read-only git inside open workspaces, start Claude
 Code with the session command and your login shell in the workspace folder, read folders,
 transcripts and the plans they name (Markdown files up to 1 MB), and keep pasted images (PNG only, at most
-10 MB, under a name it picks) in its private folder. It has no request to run arbitrary commands
-or write files. Anyone with SSH access to your account has a shell anyway; these limits keep
+10 MB, under a name it picks) in its private folder. The one thing it writes into a workspace is a
+file you paste: only under `.repohive/pastes` of a workspace the connection opened, at most 25 MB,
+in a folder and under a name it makes safe, never through a link. It has no request to run
+arbitrary commands or write anywhere else. Anyone with SSH access to your account has a shell anyway; these limits keep
 mistakes in the app from changing anything.

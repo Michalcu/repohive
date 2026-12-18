@@ -127,6 +127,25 @@ pub enum Request {
         png_base64: String,
     },
 
+    /// A file pasted into a session's terminal, sent in pieces (a frame
+    /// holds at most 16 MB and the connection also carries the terminals).
+    /// The agent keeps it in the workspace, under `.repohive/pastes`, and
+    /// answers `UploadEnd` with its path relative to the workspace. Only a
+    /// client that opened the workspace may upload into it.
+    UploadBegin {
+        workspace: String,
+        name: String,
+        /// The whole file, in bytes; more data is refused.
+        size: u64,
+    },
+    UploadChunk {
+        id: u64,
+        data_base64: String,
+    },
+    UploadEnd {
+        id: u64,
+    },
+
     /// From a hook of a session (the agent's `hook` command).
     Hook {
         workspace: String,
@@ -226,6 +245,10 @@ pub enum Response {
     },
     Path {
         path: String,
+    },
+    /// An upload was started (`UploadBegin`).
+    Upload {
+        id: u64,
     },
     /// A result whose type both sides know from the request: the overview,
     /// a diff, a commit log or branches.
@@ -329,6 +352,26 @@ mod tests {
         };
         assert_eq!(Frame::parse_control::<AgentMessage>(&data).unwrap(), answer);
         assert!(Frame::parse_control::<AgentMessage>(b"{\"type\":\"nope\"}").is_err());
+    }
+
+    #[test]
+    fn a_full_chunk_fits_in_a_frame() {
+        // A chunk of the largest size, base64-encoded, in a control frame.
+        let message = ClientMessage::Request {
+            id: u64::MAX,
+            request: Request::UploadChunk {
+                id: u64::MAX,
+                data_base64: "A".repeat(4 * 1024 * 1024 / 3 + 4),
+            },
+        };
+        let Frame::Control(data) = Frame::control(&message) else {
+            unreachable!()
+        };
+        assert!(data.len() < crate::MAX_FRAME);
+        assert_eq!(
+            Frame::parse_control::<ClientMessage>(&data).unwrap(),
+            message
+        );
     }
 
     #[test]

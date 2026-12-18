@@ -106,6 +106,12 @@ See [remote.md](remote.md) for what the user sees and the security measures. In 
   falls behind gets a fresh snapshot instead of the output it missed.
 - `agent::workspaces` keeps session trees and states (`domain::tracker`, shared with local
   workspaces) and answers git and transcript requests on threads of their own.
+- **Pasted files** (Ctrl+V with files copied in a file manager) go into the workspace through
+  `infrastructure::pastes`: `.repohive/pastes/<id>/<name>`, a `.gitignore` of `*` in
+  `.repohive`, no link followed, pastes older than a week removed. The app copies them for a
+  local workspace; for a remote one it sends them in 1 MB pieces (`UploadBegin`,
+  `UploadChunk`, `UploadEnd`, the frame limit being 16 MB) and `agent::uploads` writes them,
+  only into a workspace the connection opened and only as much as announced.
 
 ## Attention
 

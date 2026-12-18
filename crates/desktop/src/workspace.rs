@@ -170,6 +170,8 @@ pub struct Workspace {
     plans: RefCell<HashMap<String, PlanEntry>>,
     /// The conversation whose plan the window shows.
     plan_shown: RefCell<String>,
+    /// Pasted files are being copied or sent.
+    pasting: Cell<bool>,
 }
 
 /// What the window knows of a conversation's plan.
@@ -251,6 +253,7 @@ impl Workspace {
             timers: RefCell::new(Vec::new()),
             plans: RefCell::new(HashMap::new()),
             plan_shown: RefCell::new(String::new()),
+            pasting: Cell::new(false),
             id,
             path,
             path_text,
@@ -1226,7 +1229,7 @@ impl Workspace {
                 Ok(Err(_)) => {}
                 Err(error) => self.show_error("clipboard", &error),
             },
-            Request::PasteImage => self.paste_image(pane),
+            Request::PasteClipboard => self.paste_clipboard(pane),
             Request::OpenUrl(url) => {
                 if crate::terminal::is_web_link(&url) {
                     let _ = open::that_detached(url);
@@ -2453,6 +2456,133 @@ impl Workspace {
         });
     }
 
+    /// Ctrl+V in a terminal: files copied in a file manager go into the
+    /// workspace (in Claude's terminal), then as before.
+    fn paste_clipboard(&self, pane: Pane) {
+        let Some(app) = self.app() else { return };
+        if pane == Pane::Claude {
+            let files = app.with_clipboard(|clipboard| clipboard.get().file_list());
+            if let Ok(Ok(files)) = files
+                && !files.is_empty()
+            {
+                self.paste_files(files);
+                return;
+            }
+        }
+        self.paste_image(pane);
+    }
+
+    /// Copies files into the workspace (`.repohive/pastes`, sent to the
+    /// agent for a remote one) and types their paths for Claude.
+    fn paste_files(&self, files: Vec<PathBuf>) {
+        use infrastructure::pastes;
+        if self.pasting.get() {
+            return self.show_error("paste-busy", "");
+        }
+        if files.len() > pastes::MAX_FILES {
+            return self.show_error("paste-too-many", &pastes::MAX_FILES.to_string());
+        }
+        let name_of = |path: &PathBuf| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.display().to_string())
+        };
+        let mut sizes = Vec::with_capacity(files.len());
+        for file in &files {
+            match std::fs::metadata(file) {
+                Ok(metadata) if metadata.is_dir() => {
+                    return self.show_error("paste-folder", &name_of(file));
+                }
+                Ok(metadata) if metadata.len() > pastes::MAX_FILE => {
+                    let detail = format!("{} ({} MB)", name_of(file), pastes::MAX_FILE >> 20);
+                    return self.show_error("paste-too-large", &detail);
+                }
+                Ok(metadata) => sizes.push(metadata.len()),
+                Err(error) => {
+                    return self.show_error("paste-file", &format!("{}: {error}", name_of(file)));
+                }
+            }
+        }
+        let total: u64 = sizes.iter().sum();
+        if total > pastes::MAX_TOTAL {
+            return self.show_error(
+                "paste-too-large",
+                &format!("{} MB", pastes::MAX_TOTAL >> 20),
+            );
+        }
+        let remote = self
+            .host
+            .remote()
+            .map(|remote| (remote.agent_id.clone(), remote.client()));
+        if let Some((_, None)) = remote {
+            return self.show_error("paste-file", "not connected");
+        }
+        self.pasting.set(true);
+        self.show_upload(&name_of(&files[0]), 0.0);
+        let (id, path) = (self.id.clone(), self.path.clone());
+        std::thread::spawn(move || {
+            let progress = |name: String, fraction: f32| {
+                let id = id.clone();
+                post(move |app| {
+                    if let Some(ws) = app.workspaces.borrow().get(&id).cloned() {
+                        ws.show_upload(&name, fraction);
+                    }
+                });
+            };
+            let mut done = 0u64;
+            let mut paths = Vec::new();
+            let mut result = Ok(());
+            for (file, size) in files.iter().zip(&sizes) {
+                let name = name_of(file);
+                let stored = match &remote {
+                    None => pastes::copy_into(&path, file).map_err(|error| format!("{error:#}")),
+                    Some((workspace, Some(client))) => {
+                        upload(client, workspace, file, &name, *size, |sent| {
+                            progress(name.clone(), (done + sent) as f32 / total.max(1) as f32)
+                        })
+                    }
+                    Some((_, None)) => Err("not connected".to_owned()),
+                };
+                match stored {
+                    Ok(stored) => paths.push(pastes::for_prompt(&stored)),
+                    Err(error) => {
+                        result = Err(format!("{name}: {error}"));
+                        break;
+                    }
+                }
+                done += size;
+                progress(name, done as f32 / total.max(1) as f32);
+            }
+            post(move |app| {
+                let Some(ws) = app.workspaces.borrow().get(&id).cloned() else {
+                    return;
+                };
+                ws.pasting.set(false);
+                ws.show_upload("", 0.0);
+                match result {
+                    Ok(()) => ws
+                        .pane_view(Pane::Claude)
+                        .borrow_mut()
+                        .paste(&format!("{} ", paths.join(" "))),
+                    Err(error) => ws.show_error("paste-file", &error),
+                }
+            });
+        });
+    }
+
+    /// The upload under way in the session header; an empty name hides it.
+    fn show_upload(&self, name: &str, fraction: f32) {
+        let text = if name.is_empty() {
+            SharedString::new()
+        } else {
+            self.window
+                .global::<Texts>()
+                .invoke_pasting(name.into(), (fraction * 100.0).round() as i32)
+        };
+        self.window.set_paste_status(text);
+        self.window.set_paste_progress(fraction);
+    }
+
     /// Ctrl+V in a remote terminal: an image in this computer's clipboard
     /// goes to the agent and its path is pasted for Claude Code; without an
     /// image the key goes through as usual.
@@ -3536,4 +3666,57 @@ fn graph_segments(row: &GraphRow) -> Vec<GraphSegment> {
             tint: util::parse_color(LANE_COLORS[lane]),
         })
         .collect()
+}
+
+/// Sends a file to the agent in pieces; returns its path in the workspace.
+/// `sent` is told how much went out. Not for the UI thread.
+fn upload(
+    client: &RemoteClient,
+    workspace: &str,
+    file: &std::path::Path,
+    name: &str,
+    size: u64,
+    sent: impl Fn(u64),
+) -> Result<String, String> {
+    use base64::Engine;
+    use std::io::Read;
+    const WAIT: Duration = Duration::from_secs(60);
+    let mut source = std::fs::File::open(file).map_err(|error| error.to_string())?;
+    let id = match client.call(
+        protocol::Request::UploadBegin {
+            workspace: workspace.to_owned(),
+            name: name.to_owned(),
+            size,
+        },
+        WAIT,
+    )? {
+        protocol::Response::Upload { id } => id,
+        other => return Err(format!("unexpected answer {other:?}")),
+    };
+    let mut buffer = vec![0u8; infrastructure::pastes::CHUNK];
+    let mut total = 0u64;
+    loop {
+        let read = source
+            .read(&mut buffer)
+            .map_err(|error| error.to_string())?;
+        if read == 0 {
+            break;
+        }
+        total += read as u64;
+        if total > size {
+            return Err("the file grew while it was sent".to_owned());
+        }
+        client.call(
+            protocol::Request::UploadChunk {
+                id,
+                data_base64: base64::engine::general_purpose::STANDARD.encode(&buffer[..read]),
+            },
+            WAIT,
+        )?;
+        sent(total);
+    }
+    match client.call(protocol::Request::UploadEnd { id }, WAIT)? {
+        protocol::Response::Path { path } => Ok(path),
+        other => Err(format!("unexpected answer {other:?}")),
+    }
 }

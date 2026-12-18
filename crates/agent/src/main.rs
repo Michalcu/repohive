@@ -19,6 +19,8 @@ mod paths;
 #[cfg(unix)]
 mod report;
 #[cfg(unix)]
+mod uploads;
+#[cfg(unix)]
 mod workspaces;
 
 /// A line in the agent's log (its standard error, which `connect` points at

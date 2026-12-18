@@ -61,13 +61,21 @@ folder; + adds more shells as tabs. On a remote workspace it runs on the server 
 long `apt install` finishes while you are disconnected, and the terminal shows it when you
 come back.
 
-## Pasting images
+## Pasting images and files
 
 Claude Code pastes an image with Ctrl+V by reading the clipboard of the computer it runs on,
 which for a remote workspace is the server. So in a remote terminal RepoHive handles Ctrl+V
 itself: an image in your clipboard is sent to the agent, which keeps it for three days in its
 private folder (`…/repohive-agent/<host>/pastes/`), and its path is pasted for Claude Code to
 attach. Without an image in the clipboard, Ctrl+V reaches Claude Code as usual.
+
+Files copied in your file manager are pasted the same way on local and remote workspaces:
+RepoHive sends each to the agent in pieces of 1 MB, the agent keeps it in the workspace under
+`.repohive/pastes/<id>/<name>` (with a `.gitignore` of `*` in `.repohive`), and its path,
+relative to the workspace, is typed for Claude Code. The agent takes uploads only into a
+workspace the same connection opened, only as many bytes as announced and at most 25 MB a
+file; it never follows a link at `.repohive`. Pastes are removed after a week, unfinished
+uploads after an hour or when the connection ends.
 
 ## Security
 
@@ -85,9 +93,10 @@ attach. Without an image in the clipboard, Ctrl+V reaches Claude Code as usual.
 - **The agent can do little.** It runs git only with `status`, `diff`, `rev-parse` and
   `log` inside open workspaces, starts only Claude Code with the session command from your
   settings and your login shell for the terminal below the session, and reads folders,
-  transcripts and the plans they name (Markdown files up to 1 MB). There is no request to run a command or to write a file; the only data it
-  writes are its own (session trees, settings, pasted PNG images under a name it picks),
-  in folders only your user can open.
+  transcripts and the plans they name (Markdown files up to 1 MB). There is no request to run a command. Into a
+  workspace it writes only the files you paste, under `.repohive/pastes` in a folder and
+  a name it makes safe; everything else it writes is its own (session trees, settings,
+  pasted PNG images under a name it picks), in folders only your user can open.
 - **What comes from the server is treated as untrusted.** Links in the terminal open only
   as `http` or `https`, programs can put text on the clipboard but not read it, and
   notification text is escaped.

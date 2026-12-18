@@ -162,6 +162,21 @@ export global Texts {
         if code == "agent-version" {
             return @tr("The server still runs the RepoHive agent {}. It keeps its sessions running; to update it, stop it in Settings › Server and open the workspace again.", detail);
         }
+        if code == "paste-file" {
+            return @tr("The file could not be pasted: {}", detail);
+        }
+        if code == "paste-folder" {
+            return @tr("{} is a folder; only files can be pasted. Pack it into an archive or pick the files inside.", detail);
+        }
+        if code == "paste-too-large" {
+            return @tr("Too large to paste: {}. A file may have up to 25 MB, one paste up to 100 MB.", detail);
+        }
+        if code == "paste-too-many" {
+            return @tr("At most {} files can be pasted at once.", detail);
+        }
+        if code == "paste-busy" {
+            return @tr("Files are still being pasted; wait until they are in.");
+        }
         if code == "paste-image" {
             return @tr("The image could not be passed to the server: {}", detail);
         }
@@ -266,6 +281,12 @@ export global Texts {
 
     // How long a session has been in its status, short: "now", "4 min",
     // "2 h", "3 d".
+    // Files pasted with Ctrl+V on their way into the workspace, e.g.
+    // "Pasting report.pdf · 40 %".
+    public pure function pasting(name: string, percent: int) -> string {
+        return @tr("Pasting {} · {} %", name, percent);
+    }
+
     // When a session's plan last changed, e.g. "Updated 13:52".
     public pure function plan-updated(time: string) -> string {
         return @tr("Updated {}", time);

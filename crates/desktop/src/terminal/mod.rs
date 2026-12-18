@@ -33,9 +33,11 @@ pub enum Request {
     None,
     Copy(String),
     Paste,
-    /// Ctrl+V in the terminal of a session on another computer: its
-    /// program cannot reach this computer's clipboard.
-    PasteImage,
+    /// Ctrl+V: files copied in a file manager go into the workspace; on
+    /// another computer an image goes to the agent (the program there
+    /// cannot reach this computer's clipboard); otherwise the key goes to
+    /// the program.
+    PasteClipboard,
     OpenUrl(String),
 }
 
@@ -240,12 +242,7 @@ impl TerminalView {
                 let _ = terminal.write(&bytes);
                 (true, Request::None)
             }
-            KeyAction::ControlV if terminal.is_mirror() => (true, Request::PasteImage),
-            KeyAction::ControlV => {
-                self.scroll_to_bottom();
-                let _ = terminal.write(b"\x16");
-                (true, Request::None)
-            }
+            KeyAction::ControlV => (true, Request::PasteClipboard),
             KeyAction::Ignore => (false, Request::None),
         }
     }

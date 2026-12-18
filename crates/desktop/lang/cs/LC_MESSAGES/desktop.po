@@ -957,3 +957,24 @@ msgstr "Nový plán {}"
 
 msgid "Select all"
 msgstr "Vybrat vše"
+
+msgid "At most {} files can be pasted at once."
+msgstr "Najednou jde vložit nejvýš {} souborů."
+
+msgid "Files are still being pasted; wait until they are in."
+msgstr "Soubory se ještě vkládají; počkej, až budou hotové."
+
+msgid "Files pasted with Ctrl+V are copied into the workspace, under .repohive/pastes"
+msgstr "Soubory vložené přes Ctrl+V se kopírují do workspace, do .repohive/pastes"
+
+msgid "Pasting {} · {} %"
+msgstr "Vkládám {} · {} %"
+
+msgid "The file could not be pasted: {}"
+msgstr "Soubor se nepodařilo vložit: {}"
+
+msgid "Too large to paste: {}. A file may have up to 25 MB, one paste up to 100 MB."
+msgstr "Příliš velké na vložení: {}. Soubor smí mít nejvýš 25 MB, jedno vložení 100 MB."
+
+msgid "{} is a folder; only files can be pasted. Pack it into an archive or pick the files inside."
+msgstr "{} je složka; vložit jde jen soubory. Zabal ji do archivu nebo vyber soubory v ní."

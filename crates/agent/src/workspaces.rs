@@ -36,6 +36,14 @@ pub struct Shared {
 }
 
 impl WorkspaceEntry {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn has_client(&self, client: u64) -> bool {
+        self.clients.contains(&client)
+    }
+
     fn tree_file(&self) -> PathBuf {
         self.dir.join("sessions.json")
     }
