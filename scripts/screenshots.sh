@@ -78,6 +78,19 @@ snap "$out/git-overview.png" "$ws" --step click:1020,30 --step sleep:3 --step cl
 snap "$out/commits.png" "$ws" --step "click:$(row 0)" --step sleep:3 --step click:1096,98 --step sleep:2 \
     --step click:1180,137 --step type:api --step key:Return --step sleep:3 --step click:600,600 --step sleep:1
 
+# The session's plan next to its terminal.
+snap "$out/plan.png" "$ws" --step "click:$(row 0)" --step sleep:3 --step key:Return \
+    --step type:plan --step key:Return --step sleep:3 --step click:1328,66 --step sleep:2
+
+# A shell below the session. A home of its own gives it a neutral prompt
+# instead of the user's name and computer.
+mkdir -p "$demo/home"
+printf "PS1='\$ '\n" >"$demo/home/.profile"
+HOME=$demo/home SHELL=/bin/sh snap "$out/terminal.png" "$ws" --step "click:$(row 0)" --step sleep:3 \
+    --step key:Return --step "type:Run the login tests and fix what fails" --step key:Return --step sleep:3 \
+    --step key:ctrl+shift+t --step sleep:2 --step "type:cd services/api" --step key:Return \
+    --step "type:git --no-pager log --oneline --graph --all -6" --step key:Return --step sleep:1
+
 # Settings, at the keyboard shortcuts.
 snap "$out/settings.png" "$ws" --step click:1082,24 --step sleep:2 --step click:100,232 --step sleep:2
 

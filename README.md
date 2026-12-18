@@ -92,6 +92,8 @@ repositories at once. It works just as well with a single repository or a folder
 | Git overview | Commits of a repository |
 |---|---|
 | ![Git overview with a diff](docs/screenshots/git-overview.png) | ![Commits with the branch graph](docs/screenshots/commits.png) |
+| **The session's plan next to its terminal** | **A terminal in the workspace below the session** |
+| ![A plan formatted next to the session's terminal](docs/screenshots/plan.png) | ![A shell below the session with the branch graph of a repository](docs/screenshots/terminal.png) |
 | **Settings** | **Start screen** |
 | ![Settings with the keyboard shortcuts](docs/screenshots/settings.png) | ![List of workspaces with the states of their sessions](docs/screenshots/home.png) |
 

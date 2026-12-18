@@ -2870,7 +2870,7 @@ impl Workspace {
         }
     }
 
-    /// Asks for the plan of the active session, for the Plan tab.
+    /// Asks for the plan of the active session, for the plan panel.
     fn load_plan(&self) {
         let claude_id = self
             .active
