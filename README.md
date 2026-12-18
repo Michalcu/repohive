@@ -65,14 +65,14 @@ repositories at once. It works just as well with a single repository or a folder
   diff on the git overview. The panel also shows the recent commits of a repository with a
   branch graph (HEAD by default, any local or remote branch on request; repositories can be
   searched by name or path). Its tabs count the session's files and the commits to push.
-- **The session's plan.** When a session has a plan (plan mode), a Plan button in its
-  header opens all of it next to the terminal, not only the part Claude Code fits into the
+- **The session's plan.** When a session has a plan (plan mode), the Changes / Plan
+  switch in its header shows all of it in the panel next to the terminal, not only the part Claude Code fits into the
   terminal, so you can read it while you write to Claude. It is formatted (headings, lists,
   code, tables) or shown as the original Markdown; select any part of it, across paragraphs,
   and copy it (Ctrl+C, Ctrl+Shift+C or the right-click menu), copy it all or save it as a
   file. When Claude changes the plan, the panel follows: added and changed parts are marked
-  green, removed ones red and crossed out, and the button shows a dot while the panel is
-  closed. A new plan in the same session (it replaces the file) shows as new, unmarked.
+  green, removed ones red and crossed out, and Plan shows a dot while the plan is not
+  shown. A new plan in the same session (it replaces the file) shows as new, unmarked.
   Also on a remote workspace.
 - **Workspaces on other computers.** Connect to a Linux server over SSH (your
   `~/.ssh/config`, keys and ssh-agent apply), choose a folder there and work as if it were

@@ -436,11 +436,7 @@ msgstr "Spustit znovu"
 msgid "Start"
 msgstr "Spustit"
 
-msgid "Hide panel"
-msgstr "Skrýt panel"
 
-msgid "Changes panel"
-msgstr "Panel změn"
 
 msgid "Select a session in the tree. It starts (or resumes) when selected."
 msgstr "Vyberte session ve stromu. Spustí se (nebo obnoví), až ji vyberete."
@@ -978,3 +974,15 @@ msgstr "Příliš velké na vložení: {}. Soubor smí mít nejvýš 25 MB, jedn
 
 msgid "{} is a folder; only files can be pasted. Pack it into an archive or pick the files inside."
 msgstr "{} je složka; vložit jde jen soubory. Zabal ji do archivu nebo vyber soubory v ní."
+
+msgid "Hide the panel"
+msgstr "Skrýt panel"
+
+msgid "Show the panel"
+msgstr "Zobrazit panel"
+
+msgid "The files this session changed, and the commits"
+msgstr "Soubory, které tahle session změnila, a commity"
+
+msgid "This session has no plan (plan mode)"
+msgstr "Tahle session nemá plán (režim plánování)"

@@ -742,18 +742,6 @@ export component WorkspaceWindow inherits Window {
                                 height: Theme.base * 1.4;
                                 background: Theme.border;
                             }
-                            if root.plan-name != "": ToolButton {
-                                y: (parent.height - self.height) / 2;
-                                text: @tr("Plan");
-                                active: root.plan-visible;
-                                badge: root.plan-dot && !root.plan-visible ? 1 : 0;
-                                badge-label: "•";
-                                tooltip: root.plan-dot ? @tr("The plan of this session; it changed since you last looked") : @tr("The plan of this session, next to its terminal");
-                                clicked => {
-                                    root.plan-visible = !root.plan-visible;
-                                    root.plan-toggled(root.plan-visible);
-                                }
-                            }
                             ToolButton {
                                 y: (parent.height - self.height) / 2;
                                 text: @tr("Terminal");
@@ -761,16 +749,71 @@ export component WorkspaceWindow inherits Window {
                                 tooltip: @tr("A shell in the workspace folder") + (root.shell-shortcut != "" ? " (" + root.shell-shortcut + ")" : "");
                                 clicked => { root.shell-toggle(); }
                             }
+                            // What the panel right of the terminal shows: the
+                            // session's changes or its plan. A click on the
+                            // part shown hides the panel. The labels never
+                            // change, so nothing moves.
+                            Rectangle {
+                                y: (parent.height - self.height) / 2;
+                                width: panels.preferred-width;
+                                height: Theme.base * 2 + 4px;
+                                border-radius: Theme.radius * 1.5;
+                                background: Theme.surface-alt;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                panels := HorizontalLayout {
+                                    padding: 2px;
+                                    spacing: 2px;
+                                    ToolButton {
+                                        text: @tr("Changes");
+                                        active: root.side-visible && !root.plan-visible;
+                                        tooltip: @tr("The files this session changed, and the commits");
+                                        clicked => {
+                                            if root.plan-visible {
+                                                root.plan-visible = false;
+                                                root.plan-toggled(false);
+                                                root.side-visible = true;
+                                            } else {
+                                                root.side-visible = !root.side-visible;
+                                            }
+                                        }
+                                    }
+                                    ToolButton {
+                                        text: @tr("Plan");
+                                        enabled: root.plan-name != "";
+                                        active: root.plan-visible;
+                                        badge: root.plan-dot && !root.plan-visible ? 1 : 0;
+                                        badge-label: "•";
+                                        tooltip: root.plan-name == "" ? @tr("This session has no plan (plan mode)")
+                                            : root.plan-dot ? @tr("The plan of this session; it changed since you last looked")
+                                            : @tr("The plan of this session, next to its terminal");
+                                        clicked => {
+                                            if root.plan-visible {
+                                                root.plan-visible = false;
+                                                root.plan-toggled(false);
+                                                root.side-visible = false;
+                                            } else {
+                                                root.plan-visible = true;
+                                                root.plan-toggled(true);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             ToolButton {
                                 y: (parent.height - self.height) / 2;
-                                text: root.side-visible && !root.plan-visible ? @tr("Hide panel") : @tr("Changes panel");
+                                width: Theme.base * 2.2;
+                                text: root.side-visible || root.plan-visible ? "⇥" : "⇤";
+                                tooltip: root.side-visible || root.plan-visible ? @tr("Hide the panel") : @tr("Show the panel");
                                 clicked => {
-                                    if root.plan-visible {
-                                        root.plan-visible = false;
-                                        root.plan-toggled(false);
-                                        root.side-visible = true;
+                                    if root.side-visible || root.plan-visible {
+                                        if root.plan-visible {
+                                            root.plan-visible = false;
+                                            root.plan-toggled(false);
+                                        }
+                                        root.side-visible = false;
                                     } else {
-                                        root.side-visible = !root.side-visible;
+                                        root.side-visible = true;
                                     }
                                 }
                             }

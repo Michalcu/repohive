@@ -2117,6 +2117,8 @@ impl Workspace {
             return;
         }
         self.window.set_side_visible(true);
+        // The plan takes the panel's place while shown.
+        self.window.set_plan_visible(false);
         let switched = self.window.get_side_tab() != 0;
         self.window.set_side_tab(0);
         let window = self.window.as_weak();
