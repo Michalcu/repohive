@@ -6,6 +6,7 @@ use std::sync::Mutex;
 
 use domain::git::{DEFAULT_IGNORED_EXCLUDES, DEFAULT_SCAN_DEPTH, DEFAULT_SKIP_DIRS};
 use domain::session::{DEFAULT_NAME, Session};
+use domain::workspace::{plain_path, workspace_id};
 use serde::{Deserialize, Serialize};
 
 use crate::paths::write_atomic;
@@ -178,6 +179,36 @@ pub fn load_config(path: &Path) -> (Config, Option<String>) {
         },
         Err(_) => (Config::default(), None),
     }
+}
+
+/// Workspaces opened on Windows before 0.4.1 were kept as `\\?\D:\…`.
+/// Gives them their plain path and moves their data (the session tree) to
+/// the folder of the new identifier; a workspace known under both forms
+/// keeps the plain one. Returns whether anything changed.
+pub fn plain_workspace_paths(config: &mut Config, paths: &crate::paths::AppPaths) -> bool {
+    let mut changed = false;
+    let mut index = 0;
+    while index < config.workspaces.len() {
+        let old = config.workspaces[index].path.clone();
+        let new = plain_path(&old);
+        if new == old {
+            index += 1;
+            continue;
+        }
+        changed = true;
+        let old_dir = paths.workspace_dir(&workspace_id(&old));
+        let new_dir = paths.workspace_dir(&workspace_id(&new));
+        if old_dir.is_dir() && !new_dir.exists() {
+            let _ = std::fs::rename(&old_dir, &new_dir);
+        }
+        if config.workspaces.iter().any(|known| known.path == new) {
+            config.workspaces.remove(index);
+        } else {
+            config.workspaces[index].path = new;
+            index += 1;
+        }
+    }
+    changed
 }
 
 pub fn save_config(path: &Path, config: &Config) -> std::io::Result<()> {
@@ -440,6 +471,39 @@ mod tests {
         assert_eq!(config.command, DEFAULT_COMMAND);
         assert_eq!(config.font_size, MAX_FONT_SIZE);
         assert_eq!(config.scroll_speed, MIN_SCROLL_SPEED);
+    }
+
+    #[test]
+    fn verbatim_windows_paths_become_plain_with_their_sessions() {
+        let root = tempdir();
+        let paths = crate::paths::AppPaths::at(&root);
+        let known = |path: &str| KnownWorkspace {
+            path: path.into(),
+            ..Default::default()
+        };
+        let mut config = Config {
+            workspaces: vec![
+                known(r"\\?\D:\dev2"),
+                known(r"\\?\E:\both"),
+                known(r"E:\both"),
+                known("/home/me/ws"),
+            ],
+            ..Default::default()
+        };
+        let old = SessionStore::open(&paths.workspace_dir(&workspace_id(r"\\?\D:\dev2")));
+        old.add(session("a")).unwrap();
+
+        assert!(plain_workspace_paths(&mut config, &paths));
+        let kept: Vec<&str> = config
+            .workspaces
+            .iter()
+            .map(|known| known.path.as_str())
+            .collect();
+        assert_eq!(kept, [r"D:\dev2", r"E:\both", "/home/me/ws"]);
+        let moved = SessionStore::open(&paths.workspace_dir(&workspace_id(r"D:\dev2")));
+        assert_eq!(moved.tree().len(), 1);
+        assert!(!plain_workspace_paths(&mut config, &paths));
+        let _ = std::fs::remove_dir_all(root);
     }
 
     pub(crate) fn tempdir() -> PathBuf {

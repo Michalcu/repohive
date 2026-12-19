@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use domain::session::Status;
-use domain::workspace::{COLORS, color_of, folder_name, initials, workspace_id};
+use domain::workspace::{COLORS, color_of, folder_name, initials, plain_path, workspace_id};
 use infrastructure::claude::{self, HookEvent, HookServer, StatusReport, TranscriptIndex};
 use infrastructure::paths::AppPaths;
 use infrastructure::store::{self, Config, KnownWorkspace, SessionStore};
@@ -173,6 +173,9 @@ impl App {
     pub fn open_workspace(self: &Rc<Self>, path: &Path) -> Result<(), String> {
         let resolved =
             std::fs::canonicalize(path).map_err(|error| format!("{}: {error}", path.display()))?;
+        // On Windows `canonicalize` gives `\\?\D:\…`; programs started in
+        // such a folder (Claude Code, the shell) land in C:\Windows.
+        let resolved = PathBuf::from(plain_path(&resolved.to_string_lossy()));
         if !resolved.is_dir() {
             return Err(format!("{}: not a folder", resolved.display()));
         }

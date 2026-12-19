@@ -20,6 +20,24 @@ pub fn workspace_id(path: &str) -> String {
         .collect()
 }
 
+/// A Windows path without the `\\?\` prefix that `canonicalize` adds
+/// (`\\?\D:\dev` → `D:\dev`, `\\?\UNC\server\share` →
+/// `\\server\share`). Programs started in such a folder end up in
+/// another one, and Claude Code names its projects after the plain form.
+/// Other paths are returned as they are.
+pub fn plain_path(path: &str) -> String {
+    if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{rest}");
+    }
+    if let Some(rest) = path.strip_prefix(r"\\?\") {
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            return rest.to_owned();
+        }
+    }
+    path.to_owned()
+}
+
 /// The chosen color if it is one of `COLORS`, otherwise one derived from
 /// the path.
 pub fn color_of(path: &str, chosen: Option<&str>) -> &'static str {
@@ -75,6 +93,16 @@ pub fn folder_name(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn verbatim_windows_paths_become_plain() {
+        assert_eq!(plain_path(r"\\?\D:\dev2"), r"D:\dev2");
+        assert_eq!(plain_path(r"\\?\UNC\server\share\ws"), r"\\server\share\ws");
+        assert_eq!(plain_path(r"D:\dev2"), r"D:\dev2");
+        assert_eq!(plain_path("/home/me/ws"), "/home/me/ws");
+        // Device paths have no plain form.
+        assert_eq!(plain_path(r"\\?\Volume{1234}\ws"), r"\\?\Volume{1234}\ws");
+    }
 
     #[test]
     fn initials_of_names() {

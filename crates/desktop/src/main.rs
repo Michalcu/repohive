@@ -71,7 +71,10 @@ fn main() -> anyhow::Result<()> {
     diagnostics::init(paths.as_ref());
     terminal::font::preload();
     let paths = paths.context("the configuration folder of the user is unknown")?;
-    let (config, warning) = store::load_config(&paths.config_file());
+    let (mut config, warning) = store::load_config(&paths.config_file());
+    if store::plain_workspace_paths(&mut config, &paths) {
+        let _ = store::save_config(&paths.config_file(), &config);
+    }
     let warning = warning.map(|detail| {
         format!("The configuration could not be read and defaults are used: {detail}")
     });
