@@ -6,21 +6,14 @@
 //!   repohive-agent statusline W K      the status line of a session
 //!   repohive-agent version
 
-#[cfg(unix)]
 mod connect;
-#[cfg(unix)]
 mod daemon;
-#[cfg(unix)]
 mod host;
-#[cfg(unix)]
 mod images;
-#[cfg(unix)]
+mod ipc;
 mod paths;
-#[cfg(unix)]
 mod report;
-#[cfg(unix)]
 mod uploads;
-#[cfg(unix)]
 mod workspaces;
 
 /// A line in the agent's log (its standard error, which `connect` points at
@@ -43,17 +36,13 @@ fn main() {
             println!("{}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
-        #[cfg(unix)]
         ["connect", "--nonce", nonce] => connect::run(nonce),
-        #[cfg(unix)]
         ["daemon"] => daemon::run(),
         // Claude Code runs these; they never fail and print nothing.
-        #[cfg(unix)]
         ["hook", workspace, key] => {
             report::run(report::Kind::Hook, workspace, key);
             Ok(())
         }
-        #[cfg(unix)]
         ["statusline", workspace, key] => {
             report::run(report::Kind::StatusLine, workspace, key);
             Ok(())

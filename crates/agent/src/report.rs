@@ -4,7 +4,6 @@
 //! end quickly and successfully, so that a session is never held up.
 
 use std::io::{BufReader, Read, Write};
-use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
 use protocol::{ClientMessage, Frame, Request, read_frame, write_frame};
@@ -30,13 +29,24 @@ pub fn run(kind: Kind, workspace: &str, key: &str) {
     {
         return;
     }
-    let _ = send(kind, workspace, key, payload);
+    // A byte order mark, which Windows programs like to put first, is not
+    // JSON.
+    let payload = payload.trim_start_matches('\u{feff}').to_owned();
+    if let Err(error) = send(kind, workspace, key, payload) {
+        // Into the agent's log, so that a hook that never arrives can be
+        // told apart from one the agent ignored.
+        if let Ok(paths) = AgentPaths::resolve()
+            && let Ok(mut log) = crate::paths::private_file().append(true).open(&paths.log)
+        {
+            let _ = writeln!(log, "a hook could not reach the agent: {error:#}");
+        }
+    }
 }
 
 fn send(kind: Kind, workspace: &str, key: &str, payload: String) -> anyhow::Result<()> {
     let paths = AgentPaths::resolve()?;
     // No daemon, nobody to tell: the hook must not start one.
-    let stream = UnixStream::connect(&paths.socket)?;
+    let stream = crate::ipc::connect(&paths)?;
     stream.set_read_timeout(Some(TIMEOUT))?;
     stream.set_write_timeout(Some(TIMEOUT))?;
     let mut reader = BufReader::new(stream.try_clone()?);

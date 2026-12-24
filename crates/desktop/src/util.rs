@@ -75,24 +75,13 @@ pub fn encode_png(width: usize, height: usize, rgba: &[u8]) -> Result<Vec<u8>, S
     Ok(out)
 }
 
-/// Quotes a word for the shell that runs the status line command.
-pub fn shell_quote(text: &str) -> String {
-    if cfg!(windows) {
-        format!("\"{text}\"")
-    } else {
-        format!("'{}'", text.replace('\'', "'\\''"))
-    }
-}
-
 /// The status line command: this program, which passes the state of the
 /// session to the hook server. `None` when the program path is unknown.
 pub fn status_line_command(status_url: &str) -> Option<String> {
     let executable = std::env::current_exe().ok()?;
-    Some(format!(
-        "{} {} {}",
-        shell_quote(&executable.to_string_lossy()),
-        crate::STATUS_LINE_FLAG,
-        shell_quote(status_url)
+    Some(infrastructure::claude::command_line(
+        &executable,
+        &[crate::STATUS_LINE_FLAG, status_url],
     ))
 }
 

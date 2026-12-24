@@ -252,6 +252,23 @@ pub fn forget_old(workspace: &Path) {
 mod tests {
     use super::*;
 
+    /// A folder opened to change its times (Windows opens folders only with
+    /// backup semantics).
+    fn open_dir(path: &Path) -> fs::File {
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+            fs::File::options()
+                .write(true)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+                .open(path)
+                .unwrap()
+        }
+        #[cfg(not(windows))]
+        fs::File::open(path).unwrap()
+    }
+
     fn temp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("rh-pastes-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -351,14 +368,13 @@ mod tests {
         fs::create_dir(&foreign).unwrap();
         let long_ago = SystemTime::now() - Duration::from_secs(30 * 24 * 3600);
         for path in [&old, &foreign] {
-            fs::File::open(path)
-                .unwrap()
-                .set_modified(long_ago)
-                .unwrap();
+            open_dir(path).set_modified(long_ago).unwrap();
         }
         let two_hours_ago = SystemTime::now() - Duration::from_secs(2 * 3600);
         let mark = dir.join(&unsent).parent().unwrap().join(UNSENT);
-        fs::File::open(&mark)
+        fs::File::options()
+            .write(true)
+            .open(&mark)
             .unwrap()
             .set_modified(two_hours_ago)
             .unwrap();

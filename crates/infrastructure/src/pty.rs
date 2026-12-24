@@ -88,26 +88,218 @@ fn platform_builder(spec: &StartSpec) -> CommandBuilder {
     builder
 }
 
+/// The command runs without cmd.exe when it is a program, so that its
+/// arguments reach it exactly (portable-pty quotes each argument for the
+/// usual parsing of programs, which cmd.exe does not follow). A `.cmd` or
+/// `.bat` wrapper (npm installs claude as claude.cmd) runs through
+/// `cmd /C call`, which keeps quoted arguments together; anything not found
+/// goes to cmd.exe too, which then says so in the terminal.
 #[cfg(windows)]
 fn platform_builder(spec: &StartSpec) -> CommandBuilder {
-    // cmd resolves .cmd and .exe wrappers (npm installs claude as claude.cmd).
-    let mut line = spec.command.trim().to_owned();
-    for arg in &spec.args {
-        line.push(' ');
-        line.push_str(&quote_windows(arg));
+    let mut words = split_windows_command(&spec.command);
+    if words.is_empty() {
+        words.push("claude".to_owned());
     }
-    let mut builder = CommandBuilder::new("cmd.exe");
-    builder.arg("/C");
-    builder.arg(line);
-    builder
+    let program = resolve_windows_program(&words[0], &spec.dir);
+    let batch = program.as_ref().is_some_and(|path| {
+        path.extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"))
+    });
+    let rest = words[1..].iter().chain(spec.args.iter());
+    match program {
+        Some(program) if !batch => {
+            let mut builder = CommandBuilder::new(program);
+            builder.args(rest);
+            builder
+        }
+        program => {
+            let mut builder = CommandBuilder::new(
+                std::env::var("ComSpec").unwrap_or_else(|_| "cmd.exe".to_owned()),
+            );
+            builder.args(["/D", "/C", "call"]);
+            let first = program.map_or_else(
+                || words[0].clone(),
+                |path| path.to_string_lossy().into_owned(),
+            );
+            builder.arg(cmd_word(&first));
+            for arg in rest {
+                builder.arg(cmd_word(arg));
+            }
+            builder
+        }
+    }
 }
 
-#[cfg(windows)]
-fn quote_windows(arg: &str) -> String {
-    if !arg.is_empty() && !arg.contains([' ', '\t', '"', '&', '|', '<', '>', '^']) {
-        return arg.to_owned();
+/// A word for cmd.exe: one that portable-pty quotes (it has white space or
+/// a quote) is safe inside the quotes; without them, cmd's own characters
+/// are escaped.
+#[cfg(any(windows, test))]
+fn cmd_word(word: &str) -> String {
+    if word.is_empty() || word.contains([' ', '\t', '"']) {
+        return word.to_owned();
     }
-    format!("\"{}\"", arg.replace('"', "\\\""))
+    let mut escaped = String::with_capacity(word.len());
+    for c in word.chars() {
+        if matches!(c, '&' | '|' | '<' | '>' | '^' | '(' | ')') {
+            escaped.push('^');
+        }
+        escaped.push(c);
+    }
+    escaped
+}
+
+/// Splits a command as the user typed it: words apart at white space,
+/// double quotes keep a word together and are removed.
+#[cfg(any(windows, test))]
+fn split_windows_command(command: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut quoted = false;
+    let mut any = false;
+    for c in command.trim().chars() {
+        match c {
+            '"' => {
+                quoted = !quoted;
+                any = true;
+            }
+            ' ' | '\t' if !quoted => {
+                if any {
+                    words.push(std::mem::take(&mut word));
+                    any = false;
+                }
+            }
+            c => {
+                word.push(c);
+                any = true;
+            }
+        }
+    }
+    if any {
+        words.push(word);
+    }
+    words
+}
+
+/// The file a program name stands for, as cmd.exe would find it: a path
+/// (with or without its extension), or a name looked up in the folder and
+/// in PATH with the extensions of PATHEXT.
+#[cfg(windows)]
+fn resolve_windows_program(name: &str, dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    use std::path::{Path, PathBuf};
+    let extensions: Vec<String> = std::env::var("PATHEXT")
+        .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_owned())
+        .split(';')
+        .filter(|ext| !ext.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let candidates = |base: PathBuf| -> Option<PathBuf> {
+        if base.extension().is_some() && base.is_file() {
+            return Some(base);
+        }
+        extensions.iter().find_map(|ext| {
+            let mut with = base.clone().into_os_string();
+            with.push(ext);
+            let with = PathBuf::from(with);
+            with.is_file().then_some(with)
+        })
+    };
+    if name.contains(['\\', '/', ':']) {
+        let path = Path::new(name);
+        let path = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            dir.join(path)
+        };
+        return candidates(path);
+    }
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .filter(|folder| !folder.as_os_str().is_empty())
+        .find_map(|folder| candidates(folder.join(name)))
+}
+
+#[cfg(test)]
+mod split_tests {
+    use super::*;
+
+    #[test]
+    fn windows_commands_split_into_words() {
+        assert_eq!(split_windows_command("claude"), ["claude"]);
+        assert_eq!(
+            split_windows_command(r#"  "C:\Program Files\claude\claude.exe"  --model opus "#),
+            [r"C:\Program Files\claude\claude.exe", "--model", "opus"]
+        );
+        assert_eq!(
+            split_windows_command(r#"powershell -File "C:\a b\fake.ps1" """#),
+            ["powershell", "-File", r"C:\a b\fake.ps1", ""]
+        );
+        assert!(split_windows_command("   ").is_empty());
+    }
+
+    #[test]
+    fn cmd_words_are_escaped_unless_quoted() {
+        assert_eq!(cmd_word(r"C:\R&D\s.json"), r"C:\R^&D\s.json");
+        assert_eq!(cmd_word(r"C:\R&D x\s.json"), r"C:\R&D x\s.json");
+        assert_eq!(cmd_word("--settings"), "--settings");
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    fn argv_of(command: &str, args: &[&str]) -> Vec<String> {
+        let spec = StartSpec {
+            command: command.into(),
+            args: args.iter().map(|a| a.to_string()).collect(),
+            env: vec![],
+            dir: std::env::temp_dir(),
+            shell: false,
+            cols: 80,
+            rows: 24,
+        };
+        command_builder(&spec)
+            .get_argv()
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn programs_run_without_cmd_and_get_their_arguments_whole() {
+        let argv = argv_of(
+            "powershell -NoProfile",
+            &["--settings", r"C:\Users\Jan Novák\s.json"],
+        );
+        assert!(
+            argv[0].to_ascii_lowercase().ends_with("powershell.exe"),
+            "{argv:?}"
+        );
+        assert_eq!(
+            argv[1..],
+            ["-NoProfile", "--settings", r"C:\Users\Jan Novák\s.json"]
+        );
+    }
+
+    #[test]
+    fn wrappers_and_unknown_programs_go_through_cmd() {
+        let dir = std::env::temp_dir().join(format!("rh-wrapper {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let wrapper = dir.join("claude.cmd");
+        std::fs::write(&wrapper, "@echo off\r\n").unwrap();
+        let path = wrapper.to_string_lossy().to_lowercase();
+        let mut argv = argv_of(&format!("\"{}\"", dir.join("claude").display()), &["a b"]);
+        // PATHEXT names the extensions in capitals.
+        argv[4] = argv[4].to_lowercase();
+        assert_eq!(argv[1..], ["/D", "/C", "call", path.as_str(), "a b"]);
+        let argv = argv_of("no-such-program-here --x", &[]);
+        assert_eq!(
+            argv[1..],
+            ["/D", "/C", "call", "no-such-program-here", "--x"]
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
 
 #[cfg(all(test, unix))]

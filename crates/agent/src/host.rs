@@ -1,7 +1,7 @@
 //! Facts about the computer and its folders.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use anyhow::Context;
 use protocol::{DirEntry, DirListing, HostInfo};
@@ -11,6 +11,12 @@ use crate::paths;
 /// The most entries a folder listing returns.
 const MAX_ENTRIES: usize = 5_000;
 
+#[cfg(windows)]
+pub fn hostname() -> String {
+    std::env::var("COMPUTERNAME").unwrap_or_default()
+}
+
+#[cfg(unix)]
 pub fn hostname() -> String {
     let mut buffer = [0u8; 256];
     // SAFETY: the buffer is valid for its length; gethostname writes a
@@ -38,6 +44,12 @@ pub fn info() -> HostInfo {
 
 /// Whether systemd-logind ends the user's processes at logout: set in its
 /// configuration and lingering not enabled for the user.
+#[cfg(windows)]
+fn kills_user_processes() -> bool {
+    false
+}
+
+#[cfg(unix)]
 fn kills_user_processes() -> bool {
     let mut files = vec![PathBuf::from("/etc/systemd/logind.conf")];
     if let Ok(entries) = fs::read_dir("/etc/systemd/logind.conf.d") {
@@ -57,7 +69,10 @@ fn kills_user_processes() -> bool {
         }
     }
     let user = std::env::var("USER").unwrap_or_default();
-    kills && !Path::new("/var/lib/systemd/linger").join(user).exists()
+    kills
+        && !std::path::Path::new("/var/lib/systemd/linger")
+            .join(user)
+            .exists()
 }
 
 /// The subfolders of `path`; `~` stands for the home folder, an empty path
@@ -75,7 +90,7 @@ pub fn list_dir(path: &str) -> anyhow::Result<DirListing> {
     if !requested.is_absolute() {
         anyhow::bail!("the path must be absolute");
     }
-    let dir = fs::canonicalize(&requested)
+    let dir = paths::canonical(&requested)
         .with_context(|| format!("{} does not exist", requested.display()))?;
     let mut entries = Vec::new();
     for entry in fs::read_dir(&dir).with_context(|| format!("could not read {}", dir.display()))? {
@@ -121,10 +136,11 @@ mod tests {
         let names: Vec<_> = listing.entries.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, ["A", "b-repo", ".hidden"]);
         assert!(listing.entries[1].repository && !listing.entries[0].repository);
-        let up = list_dir(&format!("{}/A/..", root.display())).unwrap();
-        assert_eq!(up.path, fs::canonicalize(&root).unwrap().to_string_lossy());
+        let up = list_dir(&root.join("A").join("..").to_string_lossy()).unwrap();
+        assert_eq!(up.path, paths::canonical(&root).unwrap().to_string_lossy());
+        assert!(!up.path.starts_with(r"\\?\"));
         assert!(list_dir("relative/path").is_err());
-        assert!(list_dir(&format!("{}/missing", root.display())).is_err());
+        assert!(list_dir(&root.join("missing").to_string_lossy()).is_err());
         fs::remove_dir_all(&root).unwrap();
     }
 }

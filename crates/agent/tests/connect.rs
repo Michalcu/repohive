@@ -3,7 +3,10 @@
 //! By default the agent runs locally with a private state folder. With
 //! `REPOHIVE_AGENT_SSH` set (for example `ssh -F cfg host ./repohive-agent`)
 //! the same test goes through SSH to an agent on another computer.
-#![cfg(unix)]
+//!
+//! On Windows the tests also run where they are built for it and copied to
+//! (see `scripts/windows-tests.sh`): `REPOHIVE_AGENT_EXE` and
+//! `REPOHIVE_FAKE_CLAUDE` then name the agent and `fake-claude.ps1` there.
 
 use std::collections::HashMap;
 use std::io::{BufReader, Write};
@@ -43,26 +46,76 @@ fn state_dir(test: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!("rh-agent-it-{test}-{}", std::process::id()))
 }
 
+/// The agent under test.
+fn agent_exe() -> String {
+    std::env::var("REPOHIVE_AGENT_EXE")
+        .unwrap_or_else(|_| env!("CARGO_BIN_EXE_repohive-agent").to_owned())
+}
+
+/// The variable that moves the agent's state folder.
+const STATE_VARIABLE: &str = if cfg!(windows) {
+    "LOCALAPPDATA"
+} else {
+    "XDG_STATE_HOME"
+};
+
+/// The fake claude, as a session command.
+fn fake_claude() -> String {
+    if cfg!(windows) {
+        let script = std::env::var("REPOHIVE_FAKE_CLAUDE").unwrap_or_else(|_| {
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/fake-claude.ps1").to_owned()
+        });
+        format!("powershell -NoProfile -ExecutionPolicy Bypass -File \"{script}\"")
+    } else {
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/fake-claude.sh").to_owned()
+    }
+}
+
 /// Ends the daemon of a test's state folder and removes the folder, also
 /// when the test fails.
 struct Cleanup(std::path::PathBuf);
 
 impl Drop for Cleanup {
     fn drop(&mut self) {
-        let locks = std::fs::read_dir(self.0.join("repohive-agent"))
+        // On Windows the lock file is locked; the daemon names itself in
+        // agent.pid.
+        let name = if cfg!(windows) {
+            "agent.pid"
+        } else {
+            "agent.lock"
+        };
+        let files = std::fs::read_dir(self.0.join("repohive-agent"))
             .into_iter()
             .flatten()
             .flatten()
-            .map(|entry| entry.path().join("agent.lock"));
-        for lock in locks {
-            if let Some(pid) = std::fs::read_to_string(lock)
+            .map(|entry| entry.path().join(name));
+        for file in files {
+            if let Some(pid) = std::fs::read_to_string(file)
                 .ok()
                 .and_then(|text| text.trim().parse::<i32>().ok())
             {
-                let _ = Command::new("kill").arg(pid.to_string()).status();
+                let _ = if cfg!(windows) {
+                    Command::new("taskkill")
+                        .args(["/F", "/T", "/PID", &pid.to_string()])
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status()
+                } else {
+                    Command::new("kill").arg(pid.to_string()).status()
+                };
             }
         }
-        let _ = std::fs::remove_dir_all(&self.0);
+        if std::env::var_os("REPOHIVE_KEEP_STATE").is_some() {
+            eprintln!("kept {}", self.0.display());
+            return;
+        }
+        // Windows lets go of the files of ended processes a moment later.
+        for _ in 0..20 {
+            if std::fs::remove_dir_all(&self.0).is_ok() || !self.0.exists() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
     }
 }
 
@@ -79,8 +132,16 @@ impl Connection {
                 command.arg(format!("{agent} connect --nonce {nonce}"));
                 command
             }
+            Err(_) if cfg!(windows) => {
+                let mut command = Command::new(agent_exe());
+                command
+                    .args(["connect", "--nonce", &nonce])
+                    .env(STATE_VARIABLE, state)
+                    .envs(env.iter().copied());
+                command
+            }
             Err(_) => {
-                let agent = env!("CARGO_BIN_EXE_repohive-agent");
+                let agent = agent_exe();
                 let mut command = Command::new("sh");
                 let echo = if banner {
                     "echo 'Welcome!'; echo 'MOTD'; "
@@ -90,7 +151,7 @@ impl Connection {
                 command
                     .arg("-c")
                     .arg(format!("{echo}exec '{agent}' connect --nonce {nonce}"))
-                    .env("XDG_STATE_HOME", state)
+                    .env(STATE_VARIABLE, state)
                     .envs(env.iter().copied());
                 command
             }
@@ -285,7 +346,7 @@ fn terminals_outlive_connections() {
     let _cleanup = Cleanup(state.clone());
 
     let mut first = Connection::open(true, &state, &[("SHELL", "/bin/sh")]);
-    if std::env::var("REPOHIVE_AGENT_SSH").is_err() {
+    if std::env::var("REPOHIVE_AGENT_SSH").is_err() && cfg!(unix) {
         assert!(
             first.skipped.contains("Welcome!"),
             "banner: {:?}",
@@ -315,12 +376,10 @@ fn terminals_outlive_connections() {
     let Ok(Response::Dir(home)) = first.request(Request::ListDir { path: "~".into() }) else {
         panic!("no listing");
     };
-    assert_eq!(
-        home.path,
-        std::fs::canonicalize(&info.home)
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or(info.home.clone())
-    );
+    let home_path = std::fs::canonicalize(&info.home)
+        .map(|p| domain::workspace::plain_path(&p.to_string_lossy()))
+        .unwrap_or(info.home.clone());
+    assert_eq!(home.path, home_path);
 
     // The workspace's shell: the user's login shell in the folder.
     let Ok(Response::Workspace(workspace)) = first.request(Request::OpenWorkspace {
@@ -388,11 +447,18 @@ fn terminals_outlive_connections() {
     // A client that stops reading falls behind and catches up through a
     // snapshot; the program is not held up meanwhile.
     second.paused.store(true, Ordering::Relaxed);
-    second.type_text(channel, "seq 1 200000; echo seq-$((1+1))done\r");
+    // PowerShell on Windows counts with a range (and slower, through the
+    // console host); it also takes `$((…))`.
+    let (count, last) = if info.os == "windows" {
+        ("1..30000", "30000")
+    } else {
+        ("seq 1 200000", "200000")
+    };
+    second.type_text(channel, &format!("{count}; echo seq-$((1+1))done\r"));
     std::thread::sleep(Duration::from_secs(3));
     second.paused.store(false, Ordering::Relaxed);
     second.wait_for_line(channel, "seq-2done");
-    second.wait_for_line(channel, "200000");
+    second.wait_for_line(channel, last);
 
     assert_eq!(
         second.request(Request::Kill { key: key.clone() }),
@@ -468,12 +534,11 @@ fn workspace_sessions_report_their_state() {
 
     let key = "0b6c4a1e-9f3d-4e2a-8c7b-1d2e3f4a5b6c".to_owned();
     let claude_id = "5e1f7c2a-3b4d-4c6e-9f8a-7b6c5d4e3f2a".to_owned();
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/fake-claude.sh");
     let start = Request::StartSession(protocol::StartSession {
         workspace: workspace.id.clone(),
         key: key.clone(),
         claude_id: claude_id.clone(),
-        command: fake.into(),
+        command: fake_claude(),
         extra_args: Vec::new(),
         cols: 80,
         rows: 24,

@@ -8,12 +8,12 @@ repository.workspace = true
 [features]
 default = ["updates"]
 # Signed updates over HTTPS; the agent on a remote computer does without.
-updates = ["dep:base64", "dep:ed25519-dalek", "ureq/rustls", "ureq/gzip"]
+updates = ["dep:ed25519-dalek", "ureq/rustls", "ureq/gzip"]
 
 [dependencies]
 alacritty_terminal.workspace = true
 anyhow.workspace = true
-base64 = { workspace = true, optional = true }
+base64.workspace = true
 directories.workspace = true
 domain.workspace = true
 ed25519-dalek = { workspace = true, optional = true }

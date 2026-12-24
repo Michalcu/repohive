@@ -1,19 +1,24 @@
 //! Where the agent keeps its socket, lock and log.
 //!
 //! The folder is private to the user (0700, owned by them); anything else is
-//! refused, because the socket gives control over the user's terminals.
+//! refused, because the socket gives control over the user's terminals. On
+//! Windows it is under `%LOCALAPPDATA%`, which only the user (and the
+//! administrators) can open.
 
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
 
 /// Unix socket paths are limited to 108 bytes including the final zero.
+#[cfg(unix)]
 const MAX_SOCKET_PATH: usize = 100;
 
 pub struct AgentPaths {
     pub dir: PathBuf,
+    /// The socket; on Windows the file with the daemon's port (see `ipc`).
     pub socket: PathBuf,
     pub lock: PathBuf,
     pub log: PathBuf,
@@ -24,6 +29,7 @@ impl AgentPaths {
     /// (the host name keeps computers apart when the home folder is shared
     /// over the network). A folder under /tmp is used when that path is too
     /// long for a socket.
+    #[cfg(unix)]
     pub fn resolve() -> anyhow::Result<Self> {
         let state = std::env::var_os("XDG_STATE_HOME")
             .map(PathBuf::from)
@@ -35,19 +41,36 @@ impl AgentPaths {
         if dir.join("agent.sock").as_os_str().len() > MAX_SOCKET_PATH {
             dir = PathBuf::from(format!("/tmp/repohive-agent-{}", uid())).join(&host);
         }
-        Ok(Self {
-            socket: dir.join("agent.sock"),
+        Ok(Self::in_dir(dir, "agent.sock"))
+    }
+
+    /// `%LOCALAPPDATA%\repohive-agent\<host>`.
+    #[cfg(windows)]
+    pub fn resolve() -> anyhow::Result<Self> {
+        let state = std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .or_else(|| home().map(|home| home.join("AppData").join("Local")))
+            .context("the home folder is unknown")?;
+        let host = safe_name(&crate::host::hostname());
+        Ok(Self::in_dir(
+            state.join("repohive-agent").join(host),
+            "agent.port",
+        ))
+    }
+
+    fn in_dir(dir: PathBuf, socket: &str) -> Self {
+        Self {
+            socket: dir.join(socket),
             lock: dir.join("agent.lock"),
             log: dir.join("agent.log"),
             dir,
-        })
+        }
     }
 
     /// Creates the folder (private to the user) or checks that it is.
     pub fn prepare(&self) -> anyhow::Result<()> {
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
+        private_dir_builder()
             .create(&self.dir)
             .with_context(|| format!("could not create {}", self.dir.display()))?;
         if let Some(parent) = self.dir.parent() {
@@ -61,32 +84,47 @@ impl AgentPaths {
 /// replaced atomically. Existing folders and files are made private too.
 pub fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
     let dir = path
         .parent()
         .ok_or_else(|| std::io::Error::other("no folder"))?;
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)?;
+    private_dir_builder().create(dir)?;
+    #[cfg(unix)]
     fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
     let name = path
         .file_name()
         .ok_or_else(|| std::io::Error::other("no file name"))?;
     let temporary = dir.join(format!(".{}.tmp", name.to_string_lossy()));
-    let mut file = fs::File::options()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&temporary)?;
+    let mut file = private_file().write(true).truncate(true).open(&temporary)?;
+    #[cfg(unix)]
     file.set_permissions(fs::Permissions::from_mode(0o600))?;
     file.write_all(data)?;
     file.sync_all()?;
     fs::rename(&temporary, path)
 }
 
+/// A builder of folders only the user can open (on Unix).
+pub fn private_dir_builder() -> fs::DirBuilder {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    builder.mode(0o700);
+    builder
+}
+
+/// Options that create a file only the user can open (on Unix).
+pub fn private_file() -> fs::OpenOptions {
+    let mut options = fs::File::options();
+    options.create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options
+}
+
 /// Refuses a folder that another user owns or could write to.
+#[cfg(unix)]
 pub fn check_private(dir: &Path) -> anyhow::Result<()> {
     let metadata =
         fs::symlink_metadata(dir).with_context(|| format!("could not read {}", dir.display()))?;
@@ -103,12 +141,35 @@ pub fn check_private(dir: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// On Windows the folder must be a real folder, not a link elsewhere; who
+/// may open it comes from `%LOCALAPPDATA%`.
+#[cfg(windows)]
+pub fn check_private(dir: &Path) -> anyhow::Result<()> {
+    let metadata =
+        fs::symlink_metadata(dir).with_context(|| format!("could not read {}", dir.display()))?;
+    if !metadata.is_dir() {
+        bail!("{} is not a folder", dir.display());
+    }
+    Ok(())
+}
+
 pub fn home() -> Option<PathBuf> {
-    std::env::var_os("HOME")
+    let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    std::env::var_os(name)
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
 }
 
+/// The real path of something that exists; on Windows without the `\\?\`
+/// prefix, which Claude Code and git do not take.
+pub fn canonical(path: impl AsRef<Path>) -> std::io::Result<PathBuf> {
+    let path = fs::canonicalize(path)?;
+    Ok(PathBuf::from(domain::workspace::plain_path(
+        &path.to_string_lossy(),
+    )))
+}
+
+#[cfg(unix)]
 pub fn uid() -> u32 {
     // SAFETY: getuid has no preconditions and cannot fail.
     unsafe { libc::getuid() }
@@ -137,6 +198,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn private_files_are_replaced() {
+        let root = std::env::temp_dir().join(format!("rh-replace-{}", std::process::id()));
+        let file = root.join("a").join("data.json");
+        write_private(&file, b"one").unwrap();
+        write_private(&file, b"two").unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"two");
+        check_private(&root.join("a")).unwrap();
+        assert!(check_private(&file).is_err());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn host_names_are_safe_in_paths() {
         assert_eq!(safe_name("build-01.example.com"), "build-01.example.com");
         assert_eq!(safe_name("../../etc"), ".._.._etc");
@@ -145,6 +218,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn private_files_are_private() {
         let root = std::env::temp_dir().join(format!("rh-private-{}", std::process::id()));
         let file = root.join("a/b/data.json");
@@ -161,6 +235,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn refuses_folders_others_can_write() {
         let dir = std::env::temp_dir().join(format!("rh-agent-test-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();

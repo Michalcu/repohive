@@ -64,11 +64,6 @@ pub(crate) fn check_key(key: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Single quotes for the shell that Claude Code runs hook commands with.
-fn quote(text: &str) -> String {
-    format!("'{}'", text.replace('\'', "'\\''"))
-}
-
 impl Daemon {
     /// Requests that may take a while; they are answered from a thread of
     /// their own so that typing on the same connection is not held up.
@@ -87,7 +82,8 @@ impl Daemon {
     }
 
     pub fn open_workspace(&self, client: u64, path: &str) -> anyhow::Result<Response> {
-        let path = std::fs::canonicalize(path).with_context(|| format!("{path} does not exist"))?;
+        let path =
+            crate::paths::canonical(path).with_context(|| format!("{path} does not exist"))?;
         if !path.is_dir() {
             bail!("{} is not a folder", path.display());
         }
@@ -163,7 +159,6 @@ impl Daemon {
         check_key(&start.key)?;
         check_key(&start.claude_id)?;
         let executable = std::env::current_exe().context("the agent's own path is unknown")?;
-        let executable = quote(&executable.to_string_lossy());
         let (dir, settings_file, project_dir) = {
             let workspaces = self.workspaces.lock().expect("workspaces poisoned");
             let entry = workspaces
@@ -175,8 +170,12 @@ impl Daemon {
                 entry.project_dir.clone(),
             )
         };
-        let hook = format!("{executable} hook {} {}", start.workspace, start.key);
-        let status = format!("{executable} statusline {} {}", start.workspace, start.key);
+        if !start.workspace.chars().all(|c| c.is_ascii_alphanumeric()) {
+            bail!("invalid workspace");
+        }
+        let hook = claude::command_line(&executable, &["hook", &start.workspace, &start.key]);
+        let status =
+            claude::command_line(&executable, &["statusline", &start.workspace, &start.key]);
         let settings = claude::command_session_settings(&hook, &status);
         write_private(&settings_file, &serde_json::to_vec_pretty(&settings)?)?;
 
@@ -505,7 +504,8 @@ impl Daemon {
 
     /// A repository inside one of the open workspaces; git runs nowhere else.
     fn repository(&self, repo: &str) -> anyhow::Result<PathBuf> {
-        let path = std::fs::canonicalize(repo).with_context(|| format!("{repo} does not exist"))?;
+        let path =
+            crate::paths::canonical(repo).with_context(|| format!("{repo} does not exist"))?;
         let workspaces = self.workspaces.lock().expect("workspaces poisoned");
         if !workspaces
             .values()
@@ -519,6 +519,12 @@ impl Daemon {
 
 /// The Claude Code configuration folder as the user's login shell sets it
 /// (the agent may have been started from a shell without the profile).
+#[cfg(windows)]
+pub fn claude_config_dir() -> PathBuf {
+    claude::config_dir()
+}
+
+#[cfg(unix)]
 pub fn claude_config_dir() -> PathBuf {
     let from_shell = std::env::var("SHELL")
         .ok()
@@ -549,6 +555,5 @@ mod tests {
         for bad in ["", "../x", "a/b", "a b", "a'b", &"x".repeat(65)] {
             assert!(check_key(bad).is_err(), "{bad:?}");
         }
-        assert_eq!(quote("/home/o'neil/a"), "'/home/o'\\''neil/a'");
     }
 }

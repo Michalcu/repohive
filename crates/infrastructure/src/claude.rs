@@ -575,6 +575,60 @@ pub fn parse_status(key: &str, body: &[u8]) -> Option<StatusReport> {
     Some(report)
 }
 
+/// A command line for a hook or the status line that runs `program` with
+/// `args`, which must be words of letters, digits and `-_.:/`.
+///
+/// On Unix it is for `sh`. On Windows Claude Code runs these commands with
+/// Git Bash, or with PowerShell when Git is not installed, so the line must
+/// mean the same to both: a bare path with forward slashes when the path
+/// has nothing either shell would take apart, otherwise PowerShell with the
+/// command encoded (slower to start, but the same everywhere).
+pub fn command_line(program: &Path, args: &[&str]) -> String {
+    debug_assert!(args.iter().all(|arg| arg.chars().all(plain_char)));
+    let program = program.to_string_lossy();
+    if cfg!(windows) {
+        windows_command_line(&program, args)
+    } else {
+        let mut line = format!("'{}'", program.replace('\'', "'\\''"));
+        for arg in args {
+            line.push(' ');
+            line.push_str(arg);
+        }
+        line
+    }
+}
+
+fn plain_char(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | ':' | '/')
+}
+
+fn windows_command_line(program: &str, args: &[&str]) -> String {
+    use base64::Engine;
+    let slashed = program.replace('\\', "/");
+    if !slashed.is_empty() && slashed.chars().all(plain_char) && !slashed.starts_with('-') {
+        let mut line = slashed;
+        for arg in args {
+            line.push(' ');
+            line.push_str(arg);
+        }
+        return line;
+    }
+    let mut script = format!("& '{}'", program.replace('\'', "''"));
+    for arg in args {
+        script.push(' ');
+        script.push_str(arg);
+    }
+    script.push_str("; exit $LASTEXITCODE");
+    let utf16: Vec<u8> = script
+        .encode_utf16()
+        .flat_map(|unit| unit.to_le_bytes())
+        .collect();
+    format!(
+        "powershell.exe -NoProfile -NonInteractive -InputFormat None -EncodedCommand {}",
+        base64::engine::general_purpose::STANDARD.encode(utf16)
+    )
+}
+
 /// The settings for a session run by the agent: hooks and the status line
 /// are commands that hand the JSON to the agent over its socket, so nothing
 /// listens on a network port.
@@ -629,6 +683,47 @@ pub fn forward_status_line(url: &str, input: impl Read) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn command_lines_mean_the_same_in_every_shell() {
+        assert_eq!(
+            windows_command_line(
+                r"C:\Users\dev\AppData\Local\a\agent.exe",
+                &["hook", "w1", "k-2"]
+            ),
+            "C:/Users/dev/AppData/Local/a/agent.exe hook w1 k-2"
+        );
+        assert_eq!(
+            windows_command_line(r"C:\Users\Jiří\agent.exe", &["x"]),
+            "C:/Users/Jiří/agent.exe x"
+        );
+        let spaced = windows_command_line(
+            r"C:\Program Files\Jan's\a.exe",
+            &["--statusline", "http://127.0.0.1:5/s/k"],
+        );
+        let encoded = spaced
+            .strip_prefix(
+                "powershell.exe -NoProfile -NonInteractive -InputFormat None -EncodedCommand ",
+            )
+            .unwrap();
+        use base64::Engine;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .unwrap();
+        let units: Vec<u16> = bytes
+            .chunks(2)
+            .map(|p| u16::from_le_bytes([p[0], p[1]]))
+            .collect();
+        assert_eq!(
+            String::from_utf16(&units).unwrap(),
+            "& 'C:\\Program Files\\Jan''s\\a.exe' --statusline http://127.0.0.1:5/s/k; exit $LASTEXITCODE"
+        );
+        #[cfg(unix)]
+        assert_eq!(
+            command_line(Path::new("/opt/o'neil/agent"), &["hook", "w"]),
+            "'/opt/o'\\''neil/agent' hook w"
+        );
+    }
     use std::io::Write;
 
     fn write_lines(path: &Path, lines: &[Value]) {

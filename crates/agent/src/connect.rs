@@ -5,9 +5,6 @@
 
 use std::fs::File;
 use std::io::{self, BufReader, Read, Write};
-use std::os::unix::fs::OpenOptionsExt;
-use std::os::unix::net::UnixStream;
-use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -15,7 +12,8 @@ use anyhow::{Context, bail};
 use protocol::Handshake;
 
 use crate::daemon::read_greeting;
-use crate::paths::AgentPaths;
+use crate::ipc::{self, Stream};
+use crate::paths::{AgentPaths, private_file};
 
 pub fn run(nonce: &str) -> anyhow::Result<()> {
     if nonce.is_empty() || nonce.len() > 64 || !nonce.chars().all(|c| c.is_ascii_alphanumeric()) {
@@ -64,23 +62,45 @@ fn copy_flushing(from: &mut impl Read, to: &mut impl Write) -> io::Result<()> {
     }
 }
 
-fn connect_or_start(paths: &AgentPaths) -> anyhow::Result<UnixStream> {
-    if let Ok(stream) = UnixStream::connect(&paths.socket) {
+fn connect_or_start(paths: &AgentPaths) -> anyhow::Result<Stream> {
+    if let Ok(stream) = ipc::connect(paths) {
         return Ok(stream);
     }
-    let log = File::options()
-        .create(true)
+    start_daemon(paths)?;
+    let started = Instant::now();
+    loop {
+        match ipc::connect(paths) {
+            Ok(stream) => return Ok(stream),
+            Err(error) if started.elapsed() > Duration::from_secs(10) => {
+                return Err(error).context("the agent did not start; see its log");
+            }
+            Err(_) => std::thread::sleep(Duration::from_millis(50)),
+        }
+    }
+}
+
+fn open_log(paths: &AgentPaths) -> anyhow::Result<File> {
+    private_file()
         .append(true)
-        .mode(0o600)
         .open(&paths.log)
-        .context("could not open the agent log")?;
+        .context("could not open the agent log")
+}
+
+fn daemon_command(paths: &AgentPaths) -> anyhow::Result<Command> {
     let executable = std::env::current_exe().context("the agent's own path is unknown")?;
     let mut command = Command::new(executable);
     command
         .arg("daemon")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(log);
+        .stderr(open_log(paths)?);
+    Ok(command)
+}
+
+#[cfg(unix)]
+fn start_daemon(paths: &AgentPaths) -> anyhow::Result<()> {
+    use std::os::unix::process::CommandExt;
+    let mut command = daemon_command(paths)?;
     // SAFETY: setsid is async-signal-safe; the daemon gets a session of its
     // own and is not ended together with the SSH session.
     unsafe {
@@ -90,14 +110,34 @@ fn connect_or_start(paths: &AgentPaths) -> anyhow::Result<UnixStream> {
         });
     }
     command.spawn().context("could not start the agent")?;
-    let started = Instant::now();
-    loop {
-        match UnixStream::connect(&paths.socket) {
-            Ok(stream) => return Ok(stream),
-            Err(error) if started.elapsed() > Duration::from_secs(10) => {
-                return Err(error).context("the agent did not start; see its log");
-            }
-            Err(_) => std::thread::sleep(Duration::from_millis(50)),
+    Ok(())
+}
+
+/// OpenSSH for Windows puts what a session runs into a job that it ends
+/// with the session; the daemon breaks away from it. Where the job does not
+/// allow that, the daemon runs inside it and ends with the connection.
+#[cfg(windows)]
+fn start_daemon(paths: &AgentPaths) -> anyhow::Result<()> {
+    use std::os::windows::process::CommandExt;
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+    let flags = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
+    let broke_away = daemon_command(paths)?
+        .creation_flags(flags | CREATE_BREAKAWAY_FROM_JOB)
+        .spawn();
+    if let Err(error) = broke_away {
+        if let Ok(mut log) = open_log(paths) {
+            let _ = writeln!(
+                log,
+                "could not start the agent outside the SSH session ({error}); \
+                 it ends with the connection"
+            );
         }
+        daemon_command(paths)?
+            .creation_flags(flags)
+            .spawn()
+            .context("could not start the agent")?;
     }
+    Ok(())
 }

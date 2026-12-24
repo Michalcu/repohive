@@ -57,8 +57,6 @@ pub fn forget_old(state: &Path) {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::MetadataExt;
-
     use super::*;
 
     #[test]
@@ -68,7 +66,11 @@ mod tests {
         let encoded = base64::engine::general_purpose::STANDARD.encode(&png);
         let path = save(&state, &encoded).unwrap();
         assert_eq!(fs::read(&path).unwrap(), png);
-        assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
+        }
         assert!(path.starts_with(&state.join("pastes").to_string_lossy().into_owned()));
         let script = base64::engine::general_purpose::STANDARD.encode(b"#!/bin/sh\nrm -rf ~");
         assert!(save(&state, &script).is_err());

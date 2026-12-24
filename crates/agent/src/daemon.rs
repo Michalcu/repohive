@@ -9,11 +9,8 @@
 //! client takes the same path: it starts "behind".
 
 use std::collections::HashMap;
-use std::fs::{self, File};
+use std::fs;
 use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
-use std::os::fd::AsRawFd;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, SyncSender, TryRecvError, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex};
@@ -28,7 +25,8 @@ use protocol::{
     read_frame, write_frame,
 };
 
-use crate::paths::{AgentPaths, uid};
+use crate::ipc::{self, Stream};
+use crate::paths::{AgentPaths, private_file};
 use crate::workspaces::{Shared, WorkspaceEntry};
 use crate::{host, log};
 use infrastructure::claude::TranscriptIndex;
@@ -82,33 +80,40 @@ pub fn run() -> anyhow::Result<()> {
     let paths = AgentPaths::resolve()?;
     paths.prepare()?;
     // Data of earlier versions was written with the user's umask.
+    #[cfg(unix)]
     make_private(&paths.dir.join("workspaces"));
     crate::images::forget_old(&paths.dir);
-    let lock = File::options()
-        .create(true)
+    let lock = private_file()
         .truncate(false)
         .write(true)
-        .mode(0o600)
         .open(&paths.lock)
         .context("could not open the lock file")?;
-    // SAFETY: flock on a file descriptor that stays open; it fails with
-    // EWOULDBLOCK when another agent holds the lock.
-    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-        log!("another agent is running");
-        return Ok(());
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(fs::TryLockError::WouldBlock) => {
+            log!("another agent is running");
+            return Ok(());
+        }
+        Err(fs::TryLockError::Error(error)) => {
+            return Err(error).context("could not lock the lock file");
+        }
     }
-    // Who holds the lock, for people and tests that need to stop the agent.
+    // Who holds the lock, for people and tests that need to stop the agent
+    // (on Windows only through the agent itself: the file is locked).
     let _ = lock.set_len(0);
     let _ = (&lock).write_all(format!("{}\n", std::process::id()).as_bytes());
+    #[cfg(windows)]
+    let _ = fs::write(
+        paths.dir.join("agent.pid"),
+        format!("{}\n", std::process::id()),
+    );
     // SAFETY: changing the disposition of SIGHUP has no preconditions; the
     // agent must not end when the session that started it goes away.
+    #[cfg(unix)]
     unsafe {
         libc::signal(libc::SIGHUP, libc::SIG_IGN);
     }
-    let _ = fs::remove_file(&paths.socket);
-    let listener = UnixListener::bind(&paths.socket)
-        .with_context(|| format!("could not listen on {}", paths.socket.display()))?;
-    fs::set_permissions(&paths.socket, fs::Permissions::from_mode(0o600))?;
+    let listener = ipc::listen(&paths)?;
     log!("agent {} listening", env!("CARGO_PKG_VERSION"));
 
     let shared = Arc::new(Shared {
@@ -134,19 +139,23 @@ pub fn run() -> anyhow::Result<()> {
             .name("idle".into())
             .spawn(move || daemon.watch_idle())?;
     }
-    for stream in listener.incoming() {
-        let Ok(stream) = stream else { continue };
-        if peer_uid(&stream) != Some(uid()) {
-            log!("refused a connection from another user");
+    let gate = Arc::new(ipc::Gate::of(&listener));
+    loop {
+        let Ok(mut stream) = listener.accept() else {
             continue;
-        }
+        };
         let daemon = daemon.clone();
+        let gate = gate.clone();
         let _ = std::thread::Builder::new()
             .name("client".into())
-            .spawn(move || daemon.serve(stream));
+            .spawn(move || {
+                if gate.admit(&mut stream) {
+                    daemon.serve(stream);
+                } else {
+                    log!("refused a connection from another user");
+                }
+            });
     }
-    drop(lock);
-    Ok(())
 }
 
 impl Daemon {
@@ -205,7 +214,7 @@ impl Daemon {
         std::process::exit(0);
     }
 
-    fn serve(self: Arc<Self>, stream: UnixStream) {
+    fn serve(self: Arc<Self>, stream: Stream) {
         self.touch();
         let client = self.next_client.fetch_add(1, Ordering::Relaxed);
         if let Err(error) = self.clone().serve_client(client, stream) {
@@ -228,7 +237,7 @@ impl Daemon {
         self.touch();
     }
 
-    fn serve_client(self: Arc<Self>, client: u64, stream: UnixStream) -> anyhow::Result<()> {
+    fn serve_client(self: Arc<Self>, client: u64, stream: Stream) -> anyhow::Result<()> {
         let mut writer = stream.try_clone()?;
         writer.write_all(
             format!(
@@ -588,7 +597,7 @@ impl TerminalListener for Daemon {
 /// Writes queued frames; when the queue runs empty, sends snapshots to
 /// terminals the client fell behind on.
 fn write_loop(
-    stream: UnixStream,
+    stream: Stream,
     receiver: std::sync::mpsc::Receiver<Frame>,
     attachments: Attachments,
     queued: Arc<AtomicUsize>,
@@ -653,38 +662,10 @@ fn catch_up(
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
-fn peer_uid(stream: &UnixStream) -> Option<u32> {
-    let mut credentials = libc::ucred {
-        pid: 0,
-        uid: u32::MAX,
-        gid: 0,
-    };
-    let mut length = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
-    // SAFETY: the buffer and its length describe a valid ucred structure.
-    let result = unsafe {
-        libc::getsockopt(
-            stream.as_raw_fd(),
-            libc::SOL_SOCKET,
-            libc::SO_PEERCRED,
-            (&mut credentials as *mut libc::ucred).cast(),
-            &mut length,
-        )
-    };
-    (result == 0).then_some(credentials.uid)
-}
-
-#[cfg(not(target_os = "linux"))]
-fn peer_uid(stream: &UnixStream) -> Option<u32> {
-    let mut uid = u32::MAX;
-    let mut gid = 0;
-    // SAFETY: both pointers are valid for writing.
-    let result = unsafe { libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) };
-    (result == 0).then_some(uid)
-}
-
 /// Makes a folder of agent data and everything in it private.
+#[cfg(unix)]
 fn make_private(dir: &std::path::Path) {
+    use std::os::unix::fs::PermissionsExt;
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
