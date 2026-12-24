@@ -15,7 +15,8 @@ On Linux the build needs fontconfig and xkbcommon headers
 To try the app without Claude Code, make a test workspace with
 `scripts/make-test-workspace.sh /tmp/rh-test`, run with
 `REPOHIVE_CONFIG_DIR=/tmp/rh-config` and set `scripts/fake-claude.sh` (full path) as the
-session command in Settings.
+session command in Settings. On Windows the same works with
+`powershell -NoProfile -ExecutionPolicy Bypass -File <full path>\scripts\fake-claude.ps1`.
 
 ## Before a pull request
 
@@ -23,6 +24,18 @@ session command in Settings.
 scripts/ci.sh             # formatting, clippy, tests, translations
 scripts/ci.sh --windows   # also clippy for Windows (needs mingw-w64)
 ```
+
+CI also runs the tests on a Windows runner. To run them yourself on a Windows computer
+reachable over SSH (OpenSSH Server and Git for Windows installed):
+
+```bash
+scripts/windows-tests.sh [-F ssh_config] HOST [test name filter]
+scripts/windows-tests.sh --stage DIR    # only build them; run DIR\run.ps1 on Windows
+```
+
+The real SSH round trip (installing the agent, connecting, reattaching) is tested by
+`crates/infrastructure/tests/remote_ssh.rs` against a Linux or Windows server named in
+`REPOHIVE_SSH_TEST`; see the comment at its top.
 
 ## Rules the code keeps
 

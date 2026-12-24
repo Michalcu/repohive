@@ -1,6 +1,6 @@
 # Formatting, clippy (Linux and Windows), tests and translation coverage.
-# Windows is checked by cross-compiling on Linux, which costs half the
-# Actions minutes of a Windows runner.
+# Windows code is checked by cross-compiling on Linux; its tests are built
+# there too and run on a Windows runner.
 name: CI
 
 on:
@@ -56,3 +56,46 @@ jobs:
         run: |
           cargo build --release -p agent --target aarch64-unknown-linux-musl
           target/aarch64-unknown-linux-musl/release/repohive-agent version
+
+  # The tests on real Windows: built here on Linux (as the release builds),
+  # run on a Windows runner. Not covered: SSH into Windows and the UI, which
+  # scripts/windows-tests.sh and a VM cover.
+  windows-build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: System libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mingw-w64
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-tests
+
+      - name: Build the tests
+        run: scripts/windows-tests.sh --stage windows-tests
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-tests
+          path: windows-tests/
+          retention-days: 3
+
+  windows-tests:
+    needs: windows-build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-tests
+          path: windows-tests
+
+      - name: Tests
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File windows-tests\run.ps1

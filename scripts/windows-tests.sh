@@ -3,23 +3,42 @@
 # them into a Windows computer reached over SSH and runs them there.
 #
 #   scripts/windows-tests.sh [-F ssh_config] HOST [cargo test filter]
+#   scripts/windows-tests.sh --stage DIR [cargo test filter]
 #
 # The computer needs OpenSSH Server and Git for Windows (the tests use git).
 # Everything lands in %LOCALAPPDATA%\repohive-tests, replaced on each run.
+#
+# --stage only builds: DIR gets the test programs, the agent, the fake
+# claude and run.ps1, which runs them all from wherever DIR is copied
+# (`powershell -ExecutionPolicy Bypass -File DIR\run.ps1`). CI runs them so
+# on a Windows runner.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+usage="usage: scripts/windows-tests.sh [-F ssh_config] HOST [filter] | --stage DIR [filter]"
 ssh_args=()
-if [[ ${1:-} == -F ]]; then
+stage_only=""
+if [[ ${1:-} == --stage ]]; then
+    stage_only=${2:?$usage}
+    shift 2
+elif [[ ${1:-} == -F ]]; then
     ssh_args=(-F "$2")
     shift 2
 fi
-host=${1:?usage: scripts/windows-tests.sh [-F ssh_config] HOST [filter]}
-filter=${2:-}
+if [[ -z $stage_only ]]; then
+    host=${1:?$usage}
+    shift
+fi
+filter=${1:-}
 target=x86_64-pc-windows-gnu
 
-stage=$(mktemp -d)
-trap 'rm -r "$stage"' EXIT
+if [[ -n $stage_only ]]; then
+    mkdir -p "$stage_only"
+    stage=$(cd "$stage_only" && pwd)
+else
+    stage=$(mktemp -d)
+    trap 'rm -r "$stage"' EXIT
+fi
 
 echo "Building the tests for $target…"
 cargo build --release -p agent --target "$target" --quiet
@@ -36,11 +55,11 @@ rm "$stage/build.json"
 cp "target/$target/release/repohive-agent.exe" scripts/fake-claude.ps1 "$stage/"
 for test in "${tests[@]}"; do cp "$test" "$stage/"; done
 
-# The runner: every test binary with the agent and the fake claude named;
-# exit code 1 when one fails.
+# The runner: every test program in its own folder, with the agent and the
+# fake claude named; exit code 1 when one fails.
 {
     echo '$ProgressPreference = "SilentlyContinue"'
-    echo '$dir = Join-Path $env:LOCALAPPDATA "repohive-tests"'
+    echo '$dir = $PSScriptRoot'
     echo '$env:REPOHIVE_AGENT_EXE = Join-Path $dir "repohive-agent.exe"'
     echo '$env:REPOHIVE_FAKE_CLAUDE = Join-Path $dir "fake-claude.ps1"'
     echo '$env:Path = "$env:ProgramFiles\Git\cmd;$env:Path"'
@@ -57,6 +76,11 @@ for test in "${tests[@]}"; do cp "$test" "$stage/"; done
     echo 'if ($failed.Count) { "FAILED: $($failed -join ", ")"; exit 1 }'
     echo '"All Windows tests passed."'
 } > "$stage/run.ps1"
+
+if [[ -n $stage_only ]]; then
+    echo "${#tests[@]} test programs in $stage; run $stage/run.ps1 on Windows."
+    exit 0
+fi
 
 ssh=(ssh "${ssh_args[@]}" -o BatchMode=yes "$host")
 echo "Copying ${#tests[@]} test binaries to $host…"
