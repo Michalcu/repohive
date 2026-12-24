@@ -31,5 +31,8 @@ tracing.workspace = true
 ureq.workspace = true
 uuid.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+
 [dev-dependencies]
 ed25519-dalek = { workspace = true, features = ["rand_core"] }

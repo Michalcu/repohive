@@ -29,6 +29,8 @@ pub fn command_builder(spec: &StartSpec) -> CommandBuilder {
     } else {
         platform_builder(spec)
     };
+    #[cfg(windows)]
+    keep_process_environment(&mut builder);
     builder.cwd(&spec.dir);
     builder.env("TERM", "xterm-256color");
     builder.env("COLORTERM", "truecolor");
@@ -36,6 +38,35 @@ pub fn command_builder(spec: &StartSpec) -> CommandBuilder {
         builder.env(key, value);
     }
     builder
+}
+
+/// portable-pty starts Windows programs with the variables from the
+/// registry over this process's own: a `CLAUDE_CONFIG_DIR` RepoHive was
+/// started with would not reach Claude Code, while RepoHive reads Claude's
+/// files from it. This process's variables win; PATH keeps its folders and
+/// gains those the registry added since (a program installed meanwhile).
+#[cfg(windows)]
+fn keep_process_environment(builder: &mut CommandBuilder) {
+    let registry_path = builder.get_env("PATH").map(std::ffi::OsStr::to_os_string);
+    for (key, value) in std::env::vars_os() {
+        if !key.eq_ignore_ascii_case("PATH") {
+            builder.env(key, value);
+        }
+    }
+    let own: Vec<std::path::PathBuf> = std::env::var_os("PATH")
+        .map(|path| std::env::split_paths(&path).collect())
+        .unwrap_or_default();
+    let added = registry_path
+        .iter()
+        .flat_map(std::env::split_paths)
+        .filter(|folder| {
+            !own.iter()
+                .any(|known| known.as_os_str().eq_ignore_ascii_case(folder.as_os_str()))
+        })
+        .collect::<Vec<_>>();
+    if let Ok(path) = std::env::join_paths(own.iter().chain(added.iter())) {
+        builder.env("PATH", path);
+    }
 }
 
 #[cfg(unix)]
@@ -56,13 +87,24 @@ fn shell_builder() -> CommandBuilder {
     builder
 }
 
+/// PowerShell 7 when it is installed (it is what the user opens), else the
+/// Windows PowerShell every Windows has, else cmd.exe.
 #[cfg(windows)]
 fn shell_builder() -> CommandBuilder {
-    let powershell = std::env::var_os("SystemRoot")
-        .map(|root| {
-            std::path::Path::new(&root).join("System32\\WindowsPowerShell\\v1.0\\powershell.exe")
+    let windows_powershell = || {
+        std::env::var_os("SystemRoot")
+            .map(|root| {
+                std::path::Path::new(&root)
+                    .join("System32\\WindowsPowerShell\\v1.0\\powershell.exe")
+            })
+            .filter(|path| path.is_file())
+    };
+    let powershell = resolve_windows_program("pwsh", std::path::Path::new("."))
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
         })
-        .filter(|path| path.is_file());
+        .or_else(windows_powershell);
     match powershell {
         Some(path) => {
             let mut builder = CommandBuilder::new(path);
@@ -213,10 +255,17 @@ fn resolve_windows_program(name: &str, dir: &std::path::Path) -> Option<std::pat
         };
         return candidates(path);
     }
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .filter(|folder| !folder.as_os_str().is_empty())
-        .find_map(|folder| candidates(folder.join(name)))
+    let on_path = std::env::var_os("PATH").and_then(|path| {
+        std::env::split_paths(&path)
+            .filter(|folder| !folder.as_os_str().is_empty())
+            .find_map(|folder| candidates(folder.join(name)))
+    });
+    // Claude Code's own installer puts claude.exe in ~\.local\bin and leaves
+    // PATH to the user.
+    on_path.or_else(|| {
+        let home = std::env::var_os("USERPROFILE")?;
+        candidates(Path::new(&home).join(".local").join("bin").join(name))
+    })
 }
 
 #[cfg(test)]
@@ -280,6 +329,35 @@ mod windows_tests {
             argv[1..],
             ["-NoProfile", "--settings", r"C:\Users\Jan Novák\s.json"]
         );
+    }
+
+    #[test]
+    fn this_process_environment_wins_over_the_registry() {
+        // SAFETY: the tests of this module run one at a time on Windows
+        // (scripts/windows-tests.sh) and no other thread reads it.
+        unsafe { std::env::set_var("REPOHIVE_PTY_TEST", "process") };
+        let spec = StartSpec {
+            command: "cmd".into(),
+            args: vec![],
+            env: vec![],
+            dir: std::env::temp_dir(),
+            shell: false,
+            cols: 80,
+            rows: 24,
+        };
+        let builder = command_builder(&spec);
+        assert_eq!(
+            builder.get_env("REPOHIVE_PTY_TEST"),
+            Some(std::ffi::OsStr::new("process"))
+        );
+        let path = builder
+            .get_env("PATH")
+            .unwrap()
+            .to_string_lossy()
+            .to_lowercase();
+        let own = std::env::var("PATH").unwrap().to_lowercase();
+        let first = own.split(';').next().unwrap();
+        assert!(path.starts_with(first), "{path}");
     }
 
     #[test]

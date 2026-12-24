@@ -2590,12 +2590,27 @@ impl Workspace {
         self.window.set_paste_progress(fraction);
     }
 
+    /// The key that makes a local Claude Code read the clipboard: Ctrl+V, but
+    /// on Windows (where terminals keep Ctrl+V for pasting text) it reads an
+    /// image on Alt+V.
+    fn local_paste_key(&self, pane: Pane) -> &'static [u8] {
+        let image = cfg!(windows)
+            && pane == Pane::Claude
+            && self.app().is_some_and(|app| {
+                app.with_clipboard(|clipboard| clipboard.get_image().is_ok())
+                    .unwrap_or(false)
+            });
+        if image { b"\x1bv" } else { b"\x16" }
+    }
+
     /// Ctrl+V in a remote terminal: an image in this computer's clipboard
     /// goes to the agent and its path is pasted for Claude Code; without an
     /// image the key goes through as usual.
     fn paste_image(&self, pane: Pane) {
         let (Some(app), Some(remote)) = (self.app(), self.host.remote()) else {
-            self.pane_view(pane).borrow_mut().send(b"\x16");
+            self.pane_view(pane)
+                .borrow_mut()
+                .send(self.local_paste_key(pane));
             return;
         };
         let image = app.with_clipboard(|clipboard| {

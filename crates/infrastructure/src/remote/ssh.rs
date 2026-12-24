@@ -85,6 +85,15 @@ pub struct SshOptions {
 /// `ssh … destination remote_command`.
 pub fn ssh_command(target: &SshTarget, options: &SshOptions, remote_command: &str) -> Command {
     let mut command = Command::new("ssh");
+    // ssh.exe is a console program: started from the app it would open an
+    // empty console window for as long as the connection lasts. Questions
+    // go through askpass, so it needs no console.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
     if let Some(config) = &options.config_file {
         command.arg("-F").arg(config);
     }

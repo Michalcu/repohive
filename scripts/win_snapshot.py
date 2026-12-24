@@ -41,6 +41,7 @@ KEYSYMS = {
     "F1": 0xFFBE, "F2": 0xFFBF, "F3": 0xFFC0, "F4": 0xFFC1, "F5": 0xFFC2, "F11": 0xFFC8,
     "space": 0x20, "Super_L": 0xFFEB,
 }
+SHIFTED = set('~!@#$%^&*()_+{}|:"<>?')
 MODIFIERS = {"ctrl": 0xFFE3, "shift": 0xFFE1, "alt": 0xFFE9, "super": 0xFFEB}
 
 
@@ -164,8 +165,15 @@ def run_step(vnc, ssh, step):
     elif kind == "type":
         for char in value:
             keysym = 0xFF0D if char == "\n" else ord(char)
+            # QEMU's VNC turns keysyms into US key codes and leaves the shift
+            # state to the client: without Shift ":" would arrive as ";".
+            shifted = char.isupper() or char in SHIFTED
+            if shifted:
+                vnc.key(MODIFIERS["shift"], True)
             vnc.key(keysym, True)
             vnc.key(keysym, False)
+            if shifted:
+                vnc.key(MODIFIERS["shift"], False)
             time.sleep(0.02)
     elif kind == "key":
         *mods, name = value.split("+")

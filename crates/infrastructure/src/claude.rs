@@ -587,6 +587,16 @@ pub fn command_line(program: &Path, args: &[&str]) -> String {
     debug_assert!(args.iter().all(|arg| arg.chars().all(plain_char)));
     let program = program.to_string_lossy();
     if cfg!(windows) {
+        // "C:\Program Files\…" as "C:\PROGRA~1\…" where the volume keeps
+        // short names: a bare path again, which starts much faster than
+        // PowerShell.
+        #[cfg(windows)]
+        let program = match short_path(&program) {
+            Some(short) if !program.chars().all(plain_char) && short.chars().all(plain_char) => {
+                short.into()
+            }
+            _ => program,
+        };
         windows_command_line(&program, args)
     } else {
         let mut line = format!("'{}'", program.replace('\'', "'\\''"));
@@ -599,7 +609,22 @@ pub fn command_line(program: &Path, args: &[&str]) -> String {
 }
 
 fn plain_char(c: char) -> bool {
-    c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | ':' | '/')
+    c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | ':' | '/' | '\\' | '~')
+}
+
+/// The 8.3 form of an existing path, when the volume has one.
+#[cfg(windows)]
+fn short_path(path: &str) -> Option<String> {
+    use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+    let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut buffer = vec![0u16; 1024];
+    // SAFETY: both buffers are valid; the length is the output buffer's.
+    let length =
+        unsafe { GetShortPathNameW(wide.as_ptr(), buffer.as_mut_ptr(), buffer.len() as u32) };
+    if length == 0 || length as usize >= buffer.len() {
+        return None;
+    }
+    String::from_utf16(&buffer[..length as usize]).ok()
 }
 
 fn windows_command_line(program: &str, args: &[&str]) -> String {
@@ -683,6 +708,26 @@ pub fn forward_status_line(url: &str, input: impl Read) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(windows)]
+    fn spaced_programs_use_their_short_name_where_there_is_one() {
+        let dir = std::env::temp_dir().join(format!("rh short {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let program = dir.join("agent.exe");
+        std::fs::write(&program, b"").unwrap();
+        let line = command_line(&program, &["hook", "w"]);
+        // The volume decides whether there are short names; either way the
+        // line has no space in the path.
+        let short = short_path(&program.to_string_lossy());
+        match short {
+            Some(short) if !short.contains(' ') => {
+                assert_eq!(line, format!("{} hook w", short.replace('\\', "/")));
+            }
+            _ => assert!(line.starts_with("powershell.exe "), "{line}"),
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn command_lines_mean_the_same_in_every_shell() {
