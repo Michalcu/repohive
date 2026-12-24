@@ -27,18 +27,26 @@ mkdir -p "$dist"
 echo "RepoHive $version -> $dist"
 
 # The agents RepoHive installs on servers it connects to: static Linux
-# binaries, linked by rust-lld (no C toolchain for the targets needed).
+# binaries, linked by rust-lld (no C toolchain for the targets needed), and
+# the Windows one (mingw-w64).
 agent_targets=(x86_64-unknown-linux-musl aarch64-unknown-linux-musl)
+windows_agent=x86_64-pc-windows-gnu
 agents_built=0
 build_agents() {
     [[ $agents_built == 1 ]] && return
-    step "Remote agents (${agent_targets[*]})"
+    step "Remote agents (${agent_targets[*]} $windows_agent)"
     local agent
     for agent in "${agent_targets[@]}"; do
         local variable="CARGO_TARGET_$(echo "$agent" | tr 'a-z-' 'A-Z_')_LINKER"
         env "$variable=rust-lld" cargo build --release -p agent --target "$agent"
         install -Dm755 "target/$agent/release/repohive-agent" "target/agents/$agent/repohive-agent"
     done
+    if ! have x86_64-w64-mingw32-gcc; then
+        echo "mingw-w64 is missing (sudo apt install mingw-w64): the Windows agent is needed" >&2
+        exit 1
+    fi
+    cargo build --release -p agent --target "$windows_agent"
+    install -Dm755 "target/$windows_agent/release/repohive-agent.exe" "target/agents/$windows_agent/repohive-agent.exe"
     agents_built=1
 }
 
@@ -73,6 +81,7 @@ package_linux() {
         for agent in "${agent_targets[@]}"; do
             install -Dm755 "target/agents/$agent/repohive-agent" "$appdir/usr/lib/repohive/agents/$agent/repohive-agent"
         done
+        install -Dm644 "target/agents/$windows_agent/repohive-agent.exe" "$appdir/usr/lib/repohive/agents/$windows_agent/repohive-agent.exe"
         cp packaging/linux/repohive.desktop packaging/icons/repohive.png "$appdir/"
         ln -s usr/bin/repohive "$appdir/AppRun"
         # Without FUSE (containers, CI) appimagetool runs extracted.
@@ -103,6 +112,8 @@ with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
     z.write("docs/THIRD-PARTY-LICENSES.html", "RepoHive/THIRD-PARTY-LICENSES.html")
     for target in ("x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"):
         z.write(f"target/agents/{target}/repohive-agent", f"RepoHive/agents/{target}/repohive-agent")
+    z.write("target/agents/x86_64-pc-windows-gnu/repohive-agent.exe",
+            "RepoHive/agents/x86_64-pc-windows-gnu/repohive-agent.exe")
 PY
 
     if have makensis; then

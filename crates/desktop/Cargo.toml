@@ -75,4 +75,5 @@ assets = [
     # Agents installed on servers RepoHive connects to (static Linux binaries).
     ["../../target/agents/x86_64-unknown-linux-musl/repohive-agent", "usr/lib/repohive/agents/x86_64-unknown-linux-musl/", "755"],
     ["../../target/agents/aarch64-unknown-linux-musl/repohive-agent", "usr/lib/repohive/agents/aarch64-unknown-linux-musl/", "755"],
+    ["../../target/agents/x86_64-pc-windows-gnu/repohive-agent.exe", "usr/lib/repohive/agents/x86_64-pc-windows-gnu/", "644"],
 ]

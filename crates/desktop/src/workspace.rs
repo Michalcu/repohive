@@ -2169,7 +2169,7 @@ impl Workspace {
             }
             "copy" | "copy-relative" => {
                 let text = if action == "copy" {
-                    full.to_string_lossy().into_owned()
+                    domain::workspace::join_path(&repo_path.to_string_lossy(), &change)
                 } else if repo_rel.is_empty() {
                     change
                 } else {
@@ -2318,7 +2318,7 @@ impl Workspace {
                 Ok(())
             })),
         );
-        let path_text = format!("ssh://{host}{}", info.path);
+        let path_text = crate::remote::remote_uri(&host, &info.path);
         let host = Host::Remote(RemoteWorkspace {
             host,
             agent_id,

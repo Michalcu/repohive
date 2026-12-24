@@ -50,6 +50,8 @@ def files(binary):
              os.path.join(ROOT, "target", "agents", target, "repohive-agent"), 0o755)
             for target in ("x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl")
         ],
+        ("usr/lib/repohive/agents/x86_64-pc-windows-gnu/repohive-agent.exe",
+         os.path.join(ROOT, "target", "agents", "x86_64-pc-windows-gnu", "repohive-agent.exe"), 0o644),
         ("usr/share/licenses/repohive/THIRD-PARTY-LICENSES.html",
          os.path.join(ROOT, "docs", "THIRD-PARTY-LICENSES.html"), 0o644),
     ]

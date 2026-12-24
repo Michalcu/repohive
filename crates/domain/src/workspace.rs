@@ -90,9 +90,44 @@ pub fn folder_name(path: &str) -> String {
         .to_owned()
 }
 
+/// Whether a path is a Windows one (`C:\\…` or `\\\\server\\…`), whichever
+/// system this program runs on: a remote workspace may be on Windows.
+pub fn is_windows_path(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
+        || path.starts_with("\\\\")
+}
+
+/// `base` and a relative path with `/` separators, joined with the
+/// separators of `base`.
+pub fn join_path(base: &str, relative: &str) -> String {
+    if relative.is_empty() {
+        return base.to_owned();
+    }
+    if is_windows_path(base) {
+        format!(
+            "{}\\{}",
+            base.trim_end_matches(['\\', '/']),
+            relative.replace('/', "\\")
+        )
+    } else {
+        format!("{}/{relative}", base.trim_end_matches('/'))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paths_join_with_their_own_separators() {
+        assert_eq!(join_path(r"C:\dev\ws", "src/a.rs"), r"C:\dev\ws\src\a.rs");
+        assert_eq!(join_path(r"C:\", "a"), r"C:\a");
+        assert_eq!(join_path("/srv/ws/", "src/a.rs"), "/srv/ws/src/a.rs");
+        assert_eq!(join_path("/srv/ws", ""), "/srv/ws");
+        assert!(is_windows_path(r"\\server\share"));
+        assert!(!is_windows_path("/home/x"));
+    }
 
     #[test]
     fn verbatim_windows_paths_become_plain() {

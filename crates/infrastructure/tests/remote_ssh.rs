@@ -83,15 +83,24 @@ fn installs_connects_and_reattaches() {
     };
     let target = SshTarget::parse(&host).unwrap();
 
-    // A clean server: no agent installed, none running.
+    // A clean server: no agent installed, none running (a Windows server
+    // does not run sh).
     let clean = ssh::ssh_command(
         &target,
         &options,
         "sh -c 'pkill -f \"[r]epohive-agent daemon\"; rm -rf \"$HOME/.local/share/repohive-agent\"; true'",
     )
-    .status()
+    .output()
     .unwrap();
-    assert!(clean.success());
+    if !clean.status.success() {
+        let script = "Get-Process repohive-agent -ErrorAction SilentlyContinue | Stop-Process -Force\n\
+                      Start-Sleep -Seconds 1\n\
+                      Get-ChildItem (Join-Path $env:LOCALAPPDATA 'repohive-agent') -Directory -Filter '*-Windows-*' -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force";
+        let clean = ssh::ssh_command(&target, &options, &ssh::powershell_command(script))
+            .status()
+            .unwrap();
+        assert!(clean.success());
+    }
 
     let stages = Mutex::new(Vec::new());
     let client = connect(&target, &options, &stages);
@@ -125,7 +134,8 @@ fn installs_connects_and_reattaches() {
     let terminal = client
         .attach(&key, size, Arc::new(Quiet), Duration::from_secs(10))
         .unwrap();
-    wait_for(&terminal, "$");
+    // PowerShell's prompt ends in ">"; it takes `$((…))` too.
+    wait_for(&terminal, if info.os == "windows" { ">" } else { "$" });
     terminal.write(b"echo ok-$((1+1))\r").unwrap();
     wait_for(&terminal, "ok-2");
     client.close();

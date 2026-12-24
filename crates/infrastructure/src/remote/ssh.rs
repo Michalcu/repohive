@@ -9,6 +9,11 @@
 //! The agent is installed in `~/.local/share/repohive-agent/<version>-<os>-
 //! <arch>/` (the OS and architecture keep computers apart that share a home
 //! folder), uploaded when it is missing or differs, and checked by SHA-256.
+//!
+//! A Windows server (OpenSSH for Windows) runs commands with cmd.exe or
+//! PowerShell instead of a Unix shell. When the probe in `sh` fails there,
+//! the same steps run as PowerShell scripts, passed encoded so that neither
+//! shell changes them; the agent goes to `%LOCALAPPDATA%\repohive-agent\`.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -162,18 +167,32 @@ fn parse_config_hosts(text: &str) -> Vec<String> {
     hosts
 }
 
-/// The Rust target whose agent runs on `uname -s` / `uname -m`.
+/// The Rust target whose agent runs on `uname -s` / `uname -m` (on
+/// Windows: "Windows" and `PROCESSOR_ARCHITECTURE`; ARM64 Windows runs the
+/// x86-64 agent through its emulation).
 pub fn agent_target(os: &str, arch: &str) -> Option<&'static str> {
     match (os, arch) {
         ("Linux", "x86_64" | "amd64") => Some("x86_64-unknown-linux-musl"),
         ("Linux", "aarch64" | "arm64") => Some("aarch64-unknown-linux-musl"),
+        ("Windows", "AMD64" | "ARM64") => Some(WINDOWS_TARGET),
         _ => None,
+    }
+}
+
+const WINDOWS_TARGET: &str = "x86_64-pc-windows-gnu";
+
+/// The file name of the agent built for `target`.
+pub fn agent_file_name(target: &str) -> &'static str {
+    if target.contains("windows") {
+        "repohive-agent.exe"
+    } else {
+        "repohive-agent"
     }
 }
 
 /// The agent binary for `target` that ships with the app.
 pub fn find_agent(target: &str) -> Option<PathBuf> {
-    let name = "repohive-agent";
+    let name = agent_file_name(target);
     let mut candidates = Vec::new();
     // A folder of agents, or a cargo target folder.
     if let Some(dir) = std::env::var_os("REPOHIVE_AGENT_DIR").map(PathBuf::from) {
@@ -271,15 +290,21 @@ fn parse_probe(output: &str, marker: &str) -> Option<Probe> {
     }
 }
 
-fn run_probe(
+/// What a command on the server printed, and how it ended.
+struct Ran {
+    /// The exit code; `None` when ssh was ended by a signal.
+    code: Option<i32>,
+    stdout: String,
+    stderr: String,
+}
+
+fn run_remote(
     target: &SshTarget,
     options: &SshOptions,
-    script: &str,
+    remote_command: &str,
     input: Option<&[u8]>,
-) -> anyhow::Result<Probe> {
-    let marker = format!("RHBOOT-{}", nonce());
-    let script = script.replace("@MARKER@", &marker);
-    let mut command = ssh_command(target, options, &in_sh(&script));
+) -> anyhow::Result<Ran> {
+    let mut command = ssh_command(target, options, remote_command);
     command
         .stdin(if input.is_some() {
             Stdio::piped()
@@ -289,23 +314,212 @@ fn run_probe(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = command.spawn().context("could not start ssh")?;
-    if let Some(input) = input {
+    let writer = input.map(|input| {
         let mut stdin = child.stdin.take().expect("piped");
-        stdin
-            .write_all(input)
-            .context("could not upload the agent")?;
-    }
+        let input = input.to_vec();
+        // Written from a thread of its own: the server may answer before it
+        // has read everything.
+        std::thread::spawn(move || stdin.write_all(&input))
+    });
     let output = child.wait_with_output()?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    if let Some(probe) = parse_probe(&stdout, &marker) {
-        return Ok(probe);
+    if let Some(writer) = writer {
+        let written = writer.join().unwrap_or(Ok(()));
+        if output.status.success() {
+            written.context("could not upload the agent")?;
+        }
     }
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let detail = stderr.trim();
+    Ok(Ran {
+        code: output.status.code(),
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: decode_console(&output.stderr),
+    })
+}
+
+/// Text from a server's standard error: UTF-8, or else (cmd.exe on Windows
+/// writes in the console's code page) the readable part of it.
+fn decode_console(bytes: &[u8]) -> String {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => text.to_owned(),
+        Err(_) => bytes
+            .iter()
+            .map(|&b| if b.is_ascii() { b as char } else { '?' })
+            .collect(),
+    }
+}
+
+/// Runs a probe script in `sh`.
+fn run_sh_probe(
+    target: &SshTarget,
+    options: &SshOptions,
+    script: &str,
+    input: Option<&[u8]>,
+) -> anyhow::Result<Result<Probe, Ran>> {
+    let marker = format!("RHBOOT-{}", nonce());
+    let script = script.replace("@MARKER@", &marker);
+    let ran = run_remote(target, options, &in_sh(&script), input)?;
+    Ok(parse_probe(&ran.stdout, &marker).ok_or(ran))
+}
+
+/// Runs a probe script in Windows PowerShell; an error the script caught
+/// comes back as its message.
+fn run_powershell_probe(
+    target: &SshTarget,
+    options: &SshOptions,
+    script: &str,
+    input: Option<&[u8]>,
+) -> anyhow::Result<Result<Probe, Ran>> {
+    let marker = format!("RHBOOT-{}", nonce());
+    let script = script.replace("@MARKER@", &marker);
+    let ran = run_remote(
+        target,
+        options,
+        &in_powershell(&script, input.is_some()),
+        input,
+    )?;
+    if let Some(probe) = parse_probe(&ran.stdout, &marker) {
+        return Ok(Ok(probe));
+    }
+    let error_marker = format!("{marker}-ERROR ");
+    if let Some(message) = ran
+        .stdout
+        .lines()
+        .find_map(|line| line.strip_prefix(&error_marker))
+    {
+        bail!("{}", message.trim());
+    }
+    Ok(Err(ran))
+}
+
+/// The error for a probe that did not answer.
+fn probe_failed(ran: &Ran) -> anyhow::Error {
+    let detail = ran.stderr.trim();
     if detail.is_empty() {
-        bail!("the server did not answer as expected: {}", stdout.trim());
+        anyhow::anyhow!(
+            "the server did not answer as expected: {}",
+            ran.stdout.trim()
+        )
+    } else {
+        anyhow::anyhow!("{detail}")
     }
-    bail!("{detail}");
+}
+
+/// ssh ends with 255 when it could not connect or log in.
+fn logged_in(ran: &Ran) -> bool {
+    ran.code.is_some_and(|code| code != 255)
+}
+
+/// `powershell -EncodedCommand`: cmd.exe and PowerShell (the shells OpenSSH
+/// for Windows may run) pass it on unchanged. Progress output is off; a
+/// script that reads standard input gets it in `$input`.
+fn in_powershell(script: &str, reads_input: bool) -> String {
+    use base64::Engine;
+    let script = format!("$ProgressPreference = 'SilentlyContinue'\n{script}");
+    let utf16: Vec<u8> = script
+        .encode_utf16()
+        .flat_map(|unit| unit.to_le_bytes())
+        .collect();
+    let input = if reads_input {
+        ""
+    } else {
+        "-InputFormat None "
+    };
+    format!(
+        "powershell -NoProfile -NonInteractive {input}-OutputFormat Text -EncodedCommand {}",
+        base64::engine::general_purpose::STANDARD.encode(utf16)
+    )
+}
+
+/// A command that runs `script` in PowerShell on a Windows server.
+pub fn powershell_command(script: &str) -> String {
+    in_powershell(script, false)
+}
+
+/// A PowerShell string literal.
+fn ps_quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "''"))
+}
+
+/// The agent's folder on Windows, as a PowerShell expression (`$arch` is set
+/// by the scripts).
+fn windows_install_dir(version: &str) -> String {
+    format!(
+        "(Join-Path $env:LOCALAPPDATA ('repohive-agent\\' + {} + $arch))",
+        ps_quote(&format!("{version}-Windows-"))
+    )
+}
+
+/// The PowerShell probe: it prints the marker, "Windows", the architecture
+/// and the installed agent's hash, or the marker with -ERROR and a message.
+fn windows_probe_script(version: &str, body: &str) -> String {
+    format!(
+        "try {{\n\
+         $ErrorActionPreference = 'Stop'\n\
+         $arch = $env:PROCESSOR_ARCHITEW6432; if (-not $arch) {{ $arch = $env:PROCESSOR_ARCHITECTURE }}\n\
+         $d = {dir}\n\
+         $f = Join-Path $d 'repohive-agent.exe'\n\
+         {body}\n\
+         $h = '-'\n\
+         if (Test-Path -LiteralPath $f) {{ $h = (Get-FileHash -Algorithm SHA256 -LiteralPath $f).Hash.ToLower() }}\n\
+         [Console]::Out.Write(\"@MARKER@ Windows $arch $h`n\")\n\
+         }} catch {{\n\
+         [Console]::Out.Write(\"@MARKER@-ERROR $($_.Exception.Message)`n\")\n\
+         exit 1\n\
+         }}",
+        dir = windows_install_dir(version),
+    )
+}
+
+/// Writes the agent sent as base64 on standard input. A running agent of
+/// the same version keeps its file open, so it is moved aside first
+/// (Windows lets a running program be renamed, not replaced).
+const WINDOWS_UPLOAD: &str = "New-Item -ItemType Directory -Force $d | Out-Null\n\
+     $t = Join-Path $d '.upload'\n\
+     [IO.File]::WriteAllBytes($t, [Convert]::FromBase64String(($input -join '')))\n\
+     Get-ChildItem -LiteralPath $d -Filter 'old-*.exe' | Remove-Item -Force -ErrorAction SilentlyContinue\n\
+     if (Test-Path -LiteralPath $f) { Move-Item -LiteralPath $f (Join-Path $d ('old-' + [guid]::NewGuid().ToString('N') + '.exe')) }\n\
+     Move-Item -LiteralPath $t $f";
+
+/// Base64 in lines, as PowerShell's `$input` reads it.
+fn base64_lines(bytes: &[u8]) -> Vec<u8> {
+    use base64::Engine;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+    let mut out = Vec::with_capacity(encoded.len() + encoded.len() / 76 + 1);
+    for line in encoded.as_bytes().chunks(76) {
+        out.extend_from_slice(line);
+        out.push(b'\n');
+    }
+    out
+}
+
+/// The kind of server, as the probe found it.
+enum Server {
+    Unix(Probe),
+    Windows(Probe),
+}
+
+fn probe_server(target: &SshTarget, options: &SshOptions, version: &str) -> anyhow::Result<Server> {
+    let first = run_sh_probe(target, options, &probe_script(version, "@MARKER@"), None)?;
+    let failed = match first {
+        // Git Bash or MSYS2 as the server's shell: Windows all the same.
+        Ok(probe) if !windows_uname(&probe.os) => return Ok(Server::Unix(probe)),
+        Ok(_) => None,
+        Err(ran) if !logged_in(&ran) => return Err(probe_failed(&ran)),
+        Err(ran) => Some(ran),
+    };
+    match run_powershell_probe(target, options, &windows_probe_script(version, ""), None)? {
+        Ok(probe) => Ok(Server::Windows(probe)),
+        Err(ran) => match failed {
+            Some(unix) => Err(probe_failed(&unix)
+                .context("the server answered neither as a Unix shell nor as Windows PowerShell")),
+            None => Err(probe_failed(&ran)),
+        },
+    }
+}
+
+fn windows_uname(os: &str) -> bool {
+    ["MINGW", "MSYS", "CYGWIN"]
+        .iter()
+        .any(|prefix| os.starts_with(prefix))
 }
 
 /// Makes sure the agent of this app runs on the server and returns the
@@ -323,8 +537,14 @@ pub fn prepare_agent(
     {
         bail!("unexpected version {version}");
     }
+    if !nonce.chars().all(|c| c.is_ascii_alphanumeric()) {
+        bail!("bad nonce");
+    }
     progress(Stage::Checking);
-    let probe = run_probe(target, options, &probe_script(version, "@MARKER@"), None)?;
+    let server = probe_server(target, options, version)?;
+    let probe = match &server {
+        Server::Unix(probe) | Server::Windows(probe) => probe,
+    };
     let rust_target = agent_target(&probe.os, &probe.arch)
         .with_context(|| format!("{} on {} is not supported yet", probe.os, probe.arch))?;
     let binary = find_agent(rust_target)
@@ -333,27 +553,47 @@ pub fn prepare_agent(
     if probe.hash.as_deref() != Some(expected.as_str()) {
         progress(Stage::Uploading);
         let bytes = std::fs::read(&binary)?;
-        let dir = install_dir(version, &probe.os, &probe.arch);
-        let upload = format!(
-            "umask 077; d=\"{dir}\"; mkdir -p \"$d\" && [ -O \"$d\" ] && chmod 700 \"$d\" && \
-             cat > \"$d/.upload\" && chmod 700 \"$d/.upload\" && mv -f \"$d/.upload\" \"$d/repohive-agent\" && {}",
-            probe_script(version, "@MARKER@")
-        );
-        let after = run_probe(target, options, &upload, Some(&bytes))?;
+        let after = match &server {
+            Server::Unix(probe) => {
+                let dir = install_dir(version, &probe.os, &probe.arch);
+                let upload = format!(
+                    "umask 077; d=\"{dir}\"; mkdir -p \"$d\" && [ -O \"$d\" ] && chmod 700 \"$d\" && \
+                     cat > \"$d/.upload\" && chmod 700 \"$d/.upload\" && mv -f \"$d/.upload\" \"$d/repohive-agent\" && {}",
+                    probe_script(version, "@MARKER@")
+                );
+                run_sh_probe(target, options, &upload, Some(&bytes))?
+            }
+            Server::Windows(_) => run_powershell_probe(
+                target,
+                options,
+                &windows_probe_script(version, WINDOWS_UPLOAD),
+                Some(&base64_lines(&bytes)),
+            )?,
+        };
+        let after = after.map_err(|ran| probe_failed(&ran))?;
         if after.hash.as_deref() != Some(expected.as_str()) {
             bail!("the uploaded agent does not match (SHA-256 differs)");
         }
     }
     progress(Stage::Starting);
-    let agent = format!(
-        "{}/repohive-agent",
-        install_dir(version, &probe.os, &probe.arch)
-    );
-    let connect = format!("exec \"{agent}\" connect --nonce {nonce}");
-    if !nonce.chars().all(|c| c.is_ascii_alphanumeric()) {
-        bail!("bad nonce");
-    }
-    Ok(ssh_command(target, options, &in_sh(&connect)))
+    let connect = match &server {
+        Server::Unix(probe) => {
+            let agent = format!(
+                "{}/repohive-agent",
+                install_dir(version, &probe.os, &probe.arch)
+            );
+            in_sh(&format!("exec \"{agent}\" connect --nonce {nonce}"))
+        }
+        Server::Windows(probe) => in_powershell(
+            &format!(
+                "$arch = {}\n& (Join-Path {} 'repohive-agent.exe') connect --nonce {nonce}\nexit $LASTEXITCODE",
+                ps_quote(&probe.arch),
+                windows_install_dir(version),
+            ),
+            false,
+        ),
+    };
+    Ok(ssh_command(target, options, &connect))
 }
 
 #[cfg(test)]
@@ -432,5 +672,58 @@ mod tests {
         assert!(parse_probe("RHBOOT-x Linux", marker).is_none());
         assert!(parse_probe("nothing", marker).is_none());
         assert!(!probe_script("0.2.0", marker).contains('\''));
+    }
+
+    #[test]
+    fn windows_servers_get_the_windows_agent() {
+        assert_eq!(agent_target("Windows", "AMD64"), Some(WINDOWS_TARGET));
+        assert_eq!(agent_target("Windows", "ARM64"), Some(WINDOWS_TARGET));
+        assert_eq!(agent_target("Windows", "x86"), None);
+        assert_eq!(agent_file_name(WINDOWS_TARGET), "repohive-agent.exe");
+        assert_eq!(
+            agent_file_name("x86_64-unknown-linux-musl"),
+            "repohive-agent"
+        );
+        assert!(windows_uname("MINGW64_NT-10.0-26200"));
+        assert!(!windows_uname("Linux"));
+    }
+
+    #[test]
+    fn powershell_scripts_travel_encoded() {
+        use base64::Engine;
+        let command = in_powershell("'a' + \"b\"", false);
+        let encoded = command
+            .strip_prefix("powershell -NoProfile -NonInteractive -InputFormat None -OutputFormat Text -EncodedCommand ")
+            .unwrap();
+        assert!(
+            encoded
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "+/=".contains(c))
+        );
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .unwrap();
+        let units: Vec<u16> = bytes
+            .chunks(2)
+            .map(|p| u16::from_le_bytes([p[0], p[1]]))
+            .collect();
+        assert_eq!(
+            String::from_utf16(&units).unwrap(),
+            "$ProgressPreference = 'SilentlyContinue'\n'a' + \"b\""
+        );
+        // A script that reads its input may not turn input off.
+        assert!(!in_powershell("$input", true).contains("-InputFormat None"));
+        assert_eq!(ps_quote("Jan's"), "'Jan''s'");
+        let script = windows_probe_script("0.5.0", "");
+        assert!(script.contains("'0.5.0-Windows-'"), "{script}");
+    }
+
+    #[test]
+    fn uploads_to_windows_are_base64_lines() {
+        let lines = base64_lines(&[7u8; 100]);
+        let text = String::from_utf8(lines).unwrap();
+        assert!(text.lines().all(|line| line.len() <= 76));
+        assert_eq!(text.lines().count(), 2);
+        assert_eq!(decode_console(b"Syst\x82m nem\xa0"), "Syst?m nem?");
     }
 }

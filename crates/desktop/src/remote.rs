@@ -30,9 +30,14 @@ pub struct Remotes {
     retries: HashMap<String, (u32, slint::Timer)>,
 }
 
-/// `ssh://host/path` as known workspaces store remote folders.
+/// `ssh://host/path` as known workspaces store remote folders; a Windows
+/// path follows the slash: `ssh://host/C:\\dev\\ws`.
 pub fn remote_uri(host: &str, path: &str) -> String {
-    format!("ssh://{host}{path}")
+    if path.starts_with('/') {
+        format!("ssh://{host}{path}")
+    } else {
+        format!("ssh://{host}/{path}")
+    }
 }
 
 /// The host and path of `ssh://host/path`.
@@ -40,6 +45,10 @@ pub fn parse_remote_uri(uri: &str) -> Option<(String, String)> {
     let rest = uri.strip_prefix("ssh://")?;
     let slash = rest.find('/')?;
     let (host, path) = rest.split_at(slash);
+    let path = match path.strip_prefix('/') {
+        Some(windows) if domain::workspace::is_windows_path(windows) => windows,
+        _ => path,
+    };
     (!host.is_empty()).then(|| (host.to_owned(), path.to_owned()))
 }
 
@@ -463,6 +472,17 @@ mod tests {
         );
         assert_eq!(parse_remote_uri("/home/me/work"), None);
         assert_eq!(parse_remote_uri("ssh:///path"), None);
+        let windows = remote_uri("win-box", r"C:\Users\Jan Novák\ws");
+        assert_eq!(windows, r"ssh://win-box/C:\Users\Jan Novák\ws");
+        assert_eq!(
+            parse_remote_uri(&windows),
+            Some(("win-box".into(), r"C:\Users\Jan Novák\ws".into()))
+        );
+        let share = remote_uri("win-box", r"\\server\share\ws");
+        assert_eq!(
+            parse_remote_uri(&share),
+            Some(("win-box".into(), r"\\server\share\ws".into()))
+        );
         assert_eq!(parse_remote_uri("ssh://host"), None);
     }
 }
