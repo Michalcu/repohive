@@ -18,12 +18,13 @@ The workspace opens in its own window and appears on the home window as
 
 Requirements on the server:
 
-- Linux on x86_64 or ARM64 (Windows and macOS servers are planned).
+- Linux on x86_64 or ARM64, or Windows 10/11 or Windows Server on x86_64 with the OpenSSH
+  server (see [Windows servers](#windows-servers)). macOS servers are planned.
 - `git`, and Claude Code (`claude`) on the PATH of your login shell, logged in once
   (`claude` then `/login`; the login link opens in your local browser when you click it in
   the terminal).
-- Nothing else: no root, no internet access, no open ports. The agent is a static binary of
-  a few megabytes.
+- Nothing else: no root or administrator rights, no internet access, no open ports. The
+  agent is a single binary of a few megabytes.
 
 ## How it works
 
@@ -54,6 +55,27 @@ Requirements on the server:
 - The session tree and session states are kept by the agent
   (`~/.local/state/repohive-agent/<host name>/`), so another computer sees the same.
 
+## Windows servers
+
+A Windows computer works as a server through the OpenSSH server that comes with Windows
+(Settings › System › Optional features › OpenSSH Server, then start the `sshd` service).
+Its default shell may stay cmd.exe or be PowerShell: RepoHive asks the server what it is and
+talks to it in Windows PowerShell, which every Windows has.
+
+- The agent is installed in `%LOCALAPPDATA%\repohive-agent\<version>-Windows-<arch>\` and
+  keeps its state in `%LOCALAPPDATA%\repohive-agent\<computer name>\`. A running agent
+  being replaced by a new one is moved aside and removed at the next upload.
+- Claude Code is found on the PATH or where its installer puts it
+  (`%USERPROFILE%\.local\bin`). Its hooks and status line run in Git Bash when Git for
+  Windows is installed, otherwise in PowerShell; both work.
+- Git for Windows is needed for the git overview and the changed files, as on Linux.
+- The shell below the session is PowerShell 7 when installed, otherwise Windows PowerShell.
+- Windows' OpenSSH ends the programs of a connection when it closes. The agent starts its
+  daemon outside of that, so sessions keep running; where a policy forbids it, the agent log
+  says so and sessions end with the connection.
+- The folder browser lists the drives above a drive root, and paths are shown the Windows
+  way (`ssh://host/C:\Users\me\project`).
+
 ## The shell
 
 Ctrl+Shift+T opens a terminal below the session with your login shell in the workspace
@@ -82,10 +104,13 @@ Ctrl+V types the files' own paths and copies nothing.)
 
 ## Security
 
-- **SSH is the only transport.** The agent never listens on a network port. Its socket is
+- **SSH is the only transport.** The agent never accepts connections from the network. Its socket is
   in a folder only your user can enter (0700, socket 0600), and the daemon refuses
   connections from other users (`SO_PEERCRED`). Hooks of the sessions reach the agent
-  through that socket too.
+  through that socket too. On Windows the daemon listens on a random port of `127.0.0.1`
+  (not reachable from the network); the port and two random tokens are in a file
+  in your `%LOCALAPPDATA%`, which other users cannot read. A client proves itself with one
+  token before the daemon says anything, and the daemon proves itself with the other.
 - **Host keys are never skipped.** An unknown key is shown in a dialog for you to accept or
   refuse; RepoHive never passes `StrictHostKeyChecking=no`. Agent and X11 forwarding are
   turned off for its connections, so a root user on the server cannot use your local
@@ -110,7 +135,10 @@ them running.
 
 ## Limits
 
-- Servers: Linux x86_64 and ARM64 for now.
+- Servers: Linux x86_64 and ARM64, Windows x86_64 (Windows 11 on ARM runs the x86_64 agent through its emulation; tested on Windows 11 x86_64).
 - The session command and its arguments come from Settings and are the same for every
   host.
 - A terminal shown on two computers at once takes the size of the one that last resized it.
+- On a Windows computer as the client, ssh cannot share one connection between its steps
+  (no `ControlMaster`), so with password login connecting asks for the password more than
+  once. Keys or `ssh-agent` avoid that.

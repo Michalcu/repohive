@@ -86,7 +86,12 @@ applied in memory at once and saved after a short pause in typing.
 See [remote.md](remote.md) for what the user sees and the security measures. In code:
 
 - `infrastructure::remote::ssh` builds the `ssh` command lines, installs the agent
-  (probe, upload, SHA-256 check) and returns the command that connects.
+  (probe, upload, SHA-256 check) and returns the command that connects. A server is probed
+  in `sh` first and in Windows PowerShell (`-EncodedCommand`, which cmd.exe and PowerShell
+  pass on unchanged) when that fails; uploads to Windows travel as base64 lines.
+- `agent::ipc` is the local channel between the agent's processes: a Unix socket checked
+  with `SO_PEERCRED`, or on Windows a `127.0.0.1` TCP port with a token for each side,
+  written to a file in `%LOCALAPPDATA%`.
 - `infrastructure::remote::client::RemoteClient` speaks the protocol: requests with callbacks
   run on its reader thread, so that an attach registers its mirror before the snapshot
   arrives; events go to a handler.

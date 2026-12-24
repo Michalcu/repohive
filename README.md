@@ -74,7 +74,7 @@ repositories at once. It works just as well with a single repository or a folder
   green, removed ones red and crossed out, and Plan shows a dot while the plan is not
   shown. A new plan in the same session (it replaces the file) shows as new, unmarked.
   Also on a remote workspace.
-- **Workspaces on other computers.** Connect to a Linux server over SSH (your
+- **Workspaces on other computers.** Connect to a Linux or Windows server over SSH (your
   `~/.ssh/config`, keys and ssh-agent apply), choose a folder there and work as if it were
   local: Claude Code and git run on the server. Sessions keep running when the connection
   drops, and you can reconnect from another computer. The server needs no root, no open port
@@ -155,7 +155,7 @@ prompt, `edit <path>` to simulate an edit and `exit` to end it.
 | Ctrl+Shift+N \* | anywhere | new session |
 | Ctrl+, \* | anywhere | settings (again: back) |
 | Ctrl+Shift+C / V \* | terminal | copy / paste |
-| Ctrl+V | session terminal | files copied in a file manager: paste their paths (on a remote workspace, sent to the server first); an image on a remote workspace: paste it |
+| Ctrl+V | session terminal | files copied in a file manager: paste their paths (on a remote workspace, sent to the server first); an image on a remote workspace: paste it (in a local session on Windows it reaches Claude Code as Alt+V, its image key there) |
 | Ctrl+Shift+G \* | anywhere | git overview filtered to this session (again: back) |
 | Ctrl+Shift+E \* | anywhere | move the keyboard to the session's changed files |
 | Ctrl+Shift+K \* | anywhere | quick switcher: go to a session in any open workspace |
