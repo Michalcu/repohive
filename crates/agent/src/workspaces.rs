@@ -158,7 +158,7 @@ impl Daemon {
     pub fn start_session(self: &Arc<Self>, start: StartSession) -> anyhow::Result<Response> {
         check_key(&start.key)?;
         check_key(&start.claude_id)?;
-        let executable = std::env::current_exe().context("the agent's own path is unknown")?;
+        let executable = crate::paths::executable().context("the agent's own path is unknown")?;
         let (dir, settings_file, project_dir) = {
             let workspaces = self.workspaces.lock().expect("workspaces poisoned");
             let entry = workspaces

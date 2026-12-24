@@ -169,6 +169,44 @@ pub fn canonical(path: impl AsRef<Path>) -> std::io::Result<PathBuf> {
     )))
 }
 
+/// This program where it is installed, for the hooks and status line of new
+/// sessions. A daemon whose file an upload replaced (the same version in
+/// another build) still runs from the old file: Linux names it
+/// "… (deleted)", Windows by the name it was moved aside to, which the next
+/// upload removes. The installed path holds the new file.
+pub fn executable() -> std::io::Result<PathBuf> {
+    installed(std::env::current_exe()?)
+}
+
+fn installed(exe: PathBuf) -> std::io::Result<PathBuf> {
+    let name = exe
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let replaced = if cfg!(windows) {
+        name.starts_with("old-") && name.ends_with(".exe")
+    } else {
+        name.ends_with(" (deleted)")
+    };
+    if !replaced {
+        return Ok(exe);
+    }
+    let own = if cfg!(windows) {
+        "repohive-agent.exe"
+    } else {
+        "repohive-agent"
+    };
+    let path = exe.with_file_name(own);
+    if path.is_file() {
+        Ok(path)
+    } else {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!("{} was replaced and is gone", exe.display()),
+        ))
+    }
+}
+
 #[cfg(unix)]
 pub fn uid() -> u32 {
     // SAFETY: getuid has no preconditions and cannot fail.
@@ -196,6 +234,23 @@ fn safe_name(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_replaced_program_is_found_where_it_is_installed() {
+        let dir = std::env::temp_dir().join(format!("rh-installed-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (own, replaced) = if cfg!(windows) {
+            ("repohive-agent.exe", "old-1234.exe")
+        } else {
+            ("repohive-agent", "repohive-agent (deleted)")
+        };
+        let running = dir.join(own);
+        assert_eq!(installed(running.clone()).unwrap(), running);
+        assert!(installed(dir.join(replaced)).is_err());
+        fs::write(&running, b"").unwrap();
+        assert_eq!(installed(dir.join(replaced)).unwrap(), running);
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn private_files_are_replaced() {
