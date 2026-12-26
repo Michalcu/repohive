@@ -187,19 +187,47 @@ impl TranscriptIndex {
         files
     }
 
-    /// The plan of a conversation, if it has one: the file Claude Code
-    /// named, or else `plans/<slug>.md` in its configuration folder.
+    /// The plan of a conversation, if it has one. Plan mode writes the file
+    /// Claude Code names, or else `plans/<slug>.md` in its configuration
+    /// folder; newer Claude Code also has Claude draft plans outside plan
+    /// mode in `plans/<session id>-drafts/`. The newest of them is shown.
     pub fn plan(&self, config_dir: &Path, project_dir: &Path, session_id: &str) -> Option<Plan> {
         let state = self.read(&transcript_path(project_dir, session_id))?;
-        let path = if !state.plan_path.is_empty() {
-            PathBuf::from(&state.plan_path)
+        let plans = config_dir.join("plans");
+        let mut candidates = Vec::new();
+        if !state.plan_path.is_empty() {
+            candidates.push(PathBuf::from(&state.plan_path));
         } else if !state.slug.is_empty() {
-            config_dir.join("plans").join(format!("{}.md", state.slug))
-        } else {
-            return None;
-        };
-        read_plan(&path)
+            candidates.push(plans.join(format!("{}.md", state.slug)));
+        }
+        if plain_id(session_id)
+            && let Ok(entries) = std::fs::read_dir(plans.join(format!("{session_id}-drafts")))
+        {
+            let mut drafts: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+            drafts.sort();
+            candidates.extend(drafts);
+        }
+        let modified = |path: &Path| std::fs::metadata(path).and_then(|m| m.modified()).ok();
+        let mut newest: Option<(Plan, Option<SystemTime>)> = None;
+        for path in candidates {
+            let Some(plan) = read_plan(&path) else {
+                continue;
+            };
+            let time = modified(&path);
+            if newest.as_ref().is_none_or(|(_, best)| time > *best) {
+                newest = Some((plan, time));
+            }
+        }
+        newest.map(|(plan, _)| plan)
     }
+}
+
+/// Whether a session ID is safe to put in a file name.
+fn plain_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
 }
 
 /// A plan file: Markdown only, and only up to `MAX_PLAN`.
@@ -879,6 +907,34 @@ mod tests {
             &[json!({"type": "attachment", "attachment": {"planFilePath": "/etc/passwd"}})],
         );
         assert_eq!(index.plan(&config, &project, id), None);
+
+        // A plan Claude drafted outside plan mode, for the sidebar.
+        let drafts = config.join(format!("plans/{id}-drafts"));
+        std::fs::create_dir_all(&drafts).unwrap();
+        std::fs::write(drafts.join("notes.txt"), "not a plan").unwrap();
+        std::fs::write(drafts.join("plan-for-review.md"), "# Drafted").unwrap();
+        let plan = index.plan(&config, &project, id).unwrap();
+        assert_eq!(plan.text, "# Drafted");
+        assert!(plan.path.ends_with("plan-for-review.md"));
+
+        // A newer plan mode plan wins over an older draft.
+        let older = SystemTime::now() - std::time::Duration::from_secs(60);
+        std::fs::File::options()
+            .write(true)
+            .open(drafts.join("plan-for-review.md"))
+            .unwrap()
+            .set_modified(older)
+            .unwrap();
+        write_lines(
+            &path,
+            &[json!({"type": "attachment", "attachment": {
+                "planFilePath": elsewhere.to_string_lossy()
+            }})],
+        );
+        assert_eq!(index.plan(&config, &project, id).unwrap().text, "# Other");
+
+        // Drafts of another conversation are not this one's plan.
+        assert_eq!(index.plan(&config, &project, "../x"), None);
         std::fs::remove_dir_all(&config).unwrap();
     }
 
