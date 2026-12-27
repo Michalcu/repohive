@@ -148,24 +148,75 @@ fn platform_builder(spec: &StartSpec) -> CommandBuilder {
     login_builder(user_shell(), spec)
 }
 
+/// Where Claude Code is looked for when the login shell's PATH lacks it:
+/// installers and Node version managers that add themselves to PATH only in
+/// an interactive shell's startup file (`.bashrc`, `.zshrc`). Run by
+/// /bin/sh with the arguments; `$0` is the login shell to try interactively
+/// at last, or empty. A folder found also goes first on PATH, as npm's
+/// `claude` needs the `node` beside it. Holds no `'` and no `\\`, so that it
+/// fits in single quotes of sh and fish alike.
+#[cfg(unix)]
+const FIND_CLAUDE: &str = r#"found=
+for d in "$HOME/.local/bin" "$HOME/.claude/local" "$HOME/.npm-global/bin" "$HOME/.volta/bin" "$HOME/.bun/bin" "$HOME/.local/share/mise/shims" "$HOME/.asdf/shims" /usr/local/bin; do
+  if [ -x "$d/claude" ]; then found=$d; break; fi
+done
+if [ -z "$found" ]; then
+  for d in "$HOME"/.nvm/versions/node/*/bin "$HOME"/.local/share/fnm/node-versions/*/installation/bin "$HOME"/.fnm/node-versions/*/installation/bin; do
+    if [ -x "$d/claude" ]; then found=$d; fi
+  done
+fi
+if [ -n "$found" ]; then PATH="$found:$PATH"; export PATH; exec "$found/claude" "$@"; fi
+if [ -n "$0" ]; then exec "$0" -l -i -c "exec claude \"\$@\"" repohive-session "$@"; fi
+echo "RepoHive: claude was not found on PATH nor in the usual install folders." >&2
+exit 127"#;
+
 #[cfg(unix)]
 fn login_builder(shell: String, spec: &StartSpec) -> CommandBuilder {
-    let (shell, kind) = match shell_kind(&shell) {
-        Some(kind) => (shell, kind),
-        None => ("/bin/sh".to_owned(), ShellKind::Posix),
+    let (shell, kind, interactive) = match shell_kind(&shell) {
+        // The path goes into single quotes below.
+        Some(kind) if !shell.contains('\'') => {
+            // Only these keep setup for interactive shells apart (.bashrc, .zshrc).
+            let name = std::path::Path::new(&shell).file_name();
+            let interactive = name.is_some_and(|name| name == "bash" || name == "zsh");
+            let try_shell = if interactive {
+                shell.clone()
+            } else {
+                String::new()
+            };
+            (shell, kind, try_shell)
+        }
+        _ => ("/bin/sh".to_owned(), ShellKind::Posix, String::new()),
     };
+    let command = spec.command.trim();
+    let find = command == "claude";
+    debug_assert!(!FIND_CLAUDE.contains('\'') && !FIND_CLAUDE.contains("\\\\"));
     let mut builder = CommandBuilder::new(shell);
     builder.arg("-l");
     builder.arg("-c");
     match kind {
         ShellKind::Posix => {
             // "$@" holds the app's arguments; $0 is a placeholder name.
-            builder.arg(format!("exec {} \"$@\"", spec.command.trim()));
+            builder.arg(if find {
+                format!(
+                    "command -v claude >/dev/null 2>&1 && exec claude \"$@\"; \
+                     exec /bin/sh -c '{FIND_CLAUDE}' '{interactive}' \"$@\""
+                )
+            } else {
+                format!("exec {command} \"$@\"")
+            });
             builder.arg("repohive-session");
         }
         ShellKind::Fish => {
-            // fish passes what follows `--` to the command as $argv.
-            builder.arg(format!("exec {} $argv", spec.command.trim()));
+            // fish passes what follows `--` to the command as $argv. Its
+            // startup file runs in every fish, so no interactive try.
+            builder.arg(if find {
+                format!(
+                    "command -q claude; and exec claude $argv; \
+                     exec /bin/sh -c '{FIND_CLAUDE}' '' $argv"
+                )
+            } else {
+                format!("exec {command} $argv")
+            });
             builder.arg("--");
         }
     }
@@ -443,14 +494,16 @@ mod tests {
             .iter()
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect();
-        assert_eq!(argv[1..4], ["-l", "-c", "exec claude \"$@\""]);
-        assert_eq!(argv[5..], ["--settings", "/tmp/a b/settings.json"]);
+        assert_eq!(argv[1..3], ["-l", "-c"]);
+        assert_eq!(
+            argv[argv.len() - 2..],
+            ["--settings", "/tmp/a b/settings.json"]
+        );
     }
 
-    #[test]
-    fn each_login_shell_gets_the_arguments_in_its_own_syntax() {
+    fn login_argv(shell: &str, command: &str) -> Vec<String> {
         let spec = StartSpec {
-            command: "claude".into(),
+            command: command.into(),
             args: vec!["--settings".into(), "/tmp/a b/settings.json".into()],
             env: vec![],
             dir: "/tmp".into(),
@@ -458,42 +511,101 @@ mod tests {
             cols: 80,
             rows: 24,
         };
-        let argv = |shell: &str| -> Vec<String> {
-            login_builder(shell.to_owned(), &spec)
-                .get_argv()
-                .iter()
-                .map(|arg| arg.to_string_lossy().into_owned())
-                .collect()
-        };
+        login_builder(shell.to_owned(), &spec)
+            .get_argv()
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn each_login_shell_gets_the_arguments_in_its_own_syntax() {
+        let args = ["--settings", "/tmp/a b/settings.json"];
+        let zsh = login_argv("/usr/bin/zsh", "my-claude");
         assert_eq!(
-            argv("/usr/bin/zsh"),
+            zsh[..5],
             [
                 "/usr/bin/zsh",
                 "-l",
                 "-c",
-                "exec claude \"$@\"",
-                "repohive-session",
-                "--settings",
-                "/tmp/a b/settings.json"
+                "exec my-claude \"$@\"",
+                "repohive-session"
             ]
         );
+        assert_eq!(zsh[5..], args);
+        let fish = login_argv("/usr/bin/fish", "my-claude");
         assert_eq!(
-            argv("/usr/bin/fish"),
-            [
-                "/usr/bin/fish",
-                "-l",
-                "-c",
-                "exec claude $argv",
-                "--",
-                "--settings",
-                "/tmp/a b/settings.json"
-            ]
+            fish[..5],
+            ["/usr/bin/fish", "-l", "-c", "exec my-claude $argv", "--"]
         );
+        assert_eq!(fish[5..], args);
         // A shell of unknown syntax: /bin/sh reads the profile instead.
-        assert_eq!(
-            argv("/usr/bin/nu")[..4],
-            ["/bin/sh", "-l", "-c", "exec claude \"$@\""]
+        let nu = login_argv("/usr/bin/nu", "my-claude");
+        assert_eq!(nu[..4], ["/bin/sh", "-l", "-c", "exec my-claude \"$@\""]);
+    }
+
+    #[test]
+    fn claude_is_looked_for_beyond_the_login_path() {
+        let zsh = login_argv("/usr/bin/zsh", "claude");
+        assert!(zsh[3].starts_with("command -v claude >/dev/null 2>&1 && exec claude \"$@\"; "));
+        assert!(zsh[3].ends_with(&format!("'{FIND_CLAUDE}' '/usr/bin/zsh' \"$@\"")));
+        let fish = login_argv("/usr/bin/fish", "claude");
+        assert!(fish[3].starts_with("command -q claude; and exec claude $argv; "));
+        assert!(fish[3].ends_with(&format!("'{FIND_CLAUDE}' '' $argv")));
+        // No interactive try where it would read nothing more.
+        for shell in ["/usr/bin/nu", "/bin/sh", "/usr/bin/dash"] {
+            assert!(
+                login_argv(shell, "claude")[3].ends_with("'' \"$@\""),
+                "{shell}"
+            );
+        }
+    }
+
+    /// npm's claude under nvm, known only to an interactive shell: found
+    /// with its node on PATH, and the arguments arrive as they are.
+    #[test]
+    fn claude_of_a_node_version_manager_is_found() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = std::env::temp_dir().join(format!("repohive-find-{}", std::process::id()));
+        let bin = home.join(".nvm/versions/node/v22.1.0/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let script = |name: &str, body: &str| {
+            let path = bin.join(name);
+            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        script("node", "echo node");
+        script(
+            "claude",
+            "node; for a in \"$@\"; do printf '[%s]' \"$a\"; done; echo",
         );
+        let argv = login_argv("/bin/sh", "claude");
+        let output = std::process::Command::new(&argv[0])
+            .args(&argv[1..])
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", "/usr/bin:/bin")
+            .output()
+            .unwrap();
+        std::fs::remove_dir_all(&home).unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "node\n[--settings][/tmp/a b/settings.json]\n"
+        );
+
+        // Nowhere to be found: a message, and the code of a missing command.
+        let empty = std::env::temp_dir().join(format!("repohive-none-{}", std::process::id()));
+        std::fs::create_dir_all(&empty).unwrap();
+        let output = std::process::Command::new(&argv[0])
+            .args(&argv[1..])
+            .env_clear()
+            .env("HOME", &empty)
+            .env("PATH", "/usr/bin:/bin")
+            .output()
+            .unwrap();
+        std::fs::remove_dir_all(&empty).unwrap();
+        assert_eq!(output.status.code(), Some(127));
+        assert!(String::from_utf8_lossy(&output.stderr).contains("claude was not found"));
     }
 
     #[test]
