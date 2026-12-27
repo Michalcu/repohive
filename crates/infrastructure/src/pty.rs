@@ -117,15 +117,58 @@ fn shell_builder() -> CommandBuilder {
     }
 }
 
+/// How a login shell is told to run a program with the app's arguments.
+#[cfg(unix)]
+#[derive(Debug, PartialEq, Eq)]
+enum ShellKind {
+    /// sh, bash, zsh and the like: the arguments are "$@".
+    Posix,
+    /// fish: the arguments are $argv, after `--`.
+    Fish,
+}
+
+/// The kind of a shell by its file name; `None` for shells whose syntax the
+/// app does not know (nushell, xonsh, csh, …).
+#[cfg(unix)]
+fn shell_kind(shell: &str) -> Option<ShellKind> {
+    let name = std::path::Path::new(shell).file_name()?.to_str()?;
+    match name {
+        "fish" => Some(ShellKind::Fish),
+        "sh" | "bash" | "rbash" | "zsh" | "dash" | "ash" | "ksh" | "mksh" | "oksh" | "pdksh"
+        | "loksh" | "yash" | "posh" | "busybox" => Some(ShellKind::Posix),
+        _ => None,
+    }
+}
+
+/// The program runs through the user's login shell, so that it gets the
+/// PATH and variables a terminal would. A shell of unknown syntax is
+/// replaced by /bin/sh, which still reads the login profile.
 #[cfg(unix)]
 fn platform_builder(spec: &StartSpec) -> CommandBuilder {
-    let shell = user_shell();
+    login_builder(user_shell(), spec)
+}
+
+#[cfg(unix)]
+fn login_builder(shell: String, spec: &StartSpec) -> CommandBuilder {
+    let (shell, kind) = match shell_kind(&shell) {
+        Some(kind) => (shell, kind),
+        None => ("/bin/sh".to_owned(), ShellKind::Posix),
+    };
     let mut builder = CommandBuilder::new(shell);
     builder.arg("-l");
     builder.arg("-c");
-    // "$@" holds the app's arguments; $0 is a placeholder name.
-    builder.arg(format!("exec {} \"$@\"", spec.command.trim()));
-    builder.arg("repohive-session");
+    match kind {
+        ShellKind::Posix => {
+            // "$@" holds the app's arguments; $0 is a placeholder name.
+            builder.arg(format!("exec {} \"$@\"", spec.command.trim()));
+            builder.arg("repohive-session");
+        }
+        ShellKind::Fish => {
+            // fish passes what follows `--` to the command as $argv.
+            builder.arg(format!("exec {} $argv", spec.command.trim()));
+            builder.arg("--");
+        }
+    }
     builder.args(&spec.args);
     builder
 }
@@ -402,6 +445,55 @@ mod tests {
             .collect();
         assert_eq!(argv[1..4], ["-l", "-c", "exec claude \"$@\""]);
         assert_eq!(argv[5..], ["--settings", "/tmp/a b/settings.json"]);
+    }
+
+    #[test]
+    fn each_login_shell_gets_the_arguments_in_its_own_syntax() {
+        let spec = StartSpec {
+            command: "claude".into(),
+            args: vec!["--settings".into(), "/tmp/a b/settings.json".into()],
+            env: vec![],
+            dir: "/tmp".into(),
+            shell: false,
+            cols: 80,
+            rows: 24,
+        };
+        let argv = |shell: &str| -> Vec<String> {
+            login_builder(shell.to_owned(), &spec)
+                .get_argv()
+                .iter()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect()
+        };
+        assert_eq!(
+            argv("/usr/bin/zsh"),
+            [
+                "/usr/bin/zsh",
+                "-l",
+                "-c",
+                "exec claude \"$@\"",
+                "repohive-session",
+                "--settings",
+                "/tmp/a b/settings.json"
+            ]
+        );
+        assert_eq!(
+            argv("/usr/bin/fish"),
+            [
+                "/usr/bin/fish",
+                "-l",
+                "-c",
+                "exec claude $argv",
+                "--",
+                "--settings",
+                "/tmp/a b/settings.json"
+            ]
+        );
+        // A shell of unknown syntax: /bin/sh reads the profile instead.
+        assert_eq!(
+            argv("/usr/bin/nu")[..4],
+            ["/bin/sh", "-l", "-c", "exec claude \"$@\""]
+        );
     }
 
     #[test]
